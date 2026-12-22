@@ -11,19 +11,40 @@ function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
 
+function buildLlmOverridePayload(
+  settings: Pick<ExtensionSettings, 'model' | 'llmBaseUrlOverride' | 'llmApiKey' | 'llmProvider'>
+) {
+  return {
+    model: settings.model.trim() || undefined,
+    llmBaseUrl: settings.llmBaseUrlOverride.trim() || undefined,
+    llmProvider: settings.llmProvider !== 'server' ? settings.llmProvider : undefined,
+    llmApiKey: settings.llmApiKey.trim() || undefined
+  };
+}
+
 export async function checkServerHealth(
-  settings: Pick<ExtensionSettings, 'backendUrl' | 'llmBaseUrlOverride' | 'llmProvider'>
+  settings: Pick<
+    ExtensionSettings,
+    'backendUrl' | 'llmBaseUrlOverride' | 'llmApiKey' | 'llmProvider'
+  >
 ): Promise<HealthResponse> {
   const base = normalizeBaseUrl(settings.backendUrl);
   const params = new URLSearchParams();
   if (settings.llmBaseUrlOverride.trim()) {
     params.set('llmBaseUrl', settings.llmBaseUrlOverride.trim());
+  }
+  if (settings.llmProvider !== 'server') {
     params.set('llmProvider', settings.llmProvider);
   }
   const qs = params.toString();
   const url = `${base}/api/health${qs ? `?${qs}` : ''}`;
 
-  const res = await fetch(url, { method: 'GET' });
+  const headers: Record<string, string> = {};
+  if (settings.llmApiKey.trim()) {
+    headers['X-LLM-API-Key'] = settings.llmApiKey.trim();
+  }
+
+  const res = await fetch(url, { method: 'GET', headers });
   if (!res.ok) {
     throw new Error(`Server health check failed (${res.status})`);
   }
@@ -66,15 +87,13 @@ export async function streamTranslateText(
     },
     body: JSON.stringify({
       text: params.text,
-      model: settings.model,
       tone: params.tone ?? settings.tone,
       polishPass: params.polishPass ?? settings.polishPass,
       jobId: params.jobId ?? settings.activeJobId,
       glossary: params.glossary,
       context: params.context,
       stream: true,
-      llmBaseUrl: settings.llmBaseUrlOverride.trim() || undefined,
-      llmProvider: settings.llmBaseUrlOverride.trim() ? settings.llmProvider : undefined
+      ...buildLlmOverridePayload(settings)
     }),
     signal
   });
@@ -166,12 +185,10 @@ export async function startDocumentTranslation(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       ...payload,
-      model: settings.model,
       chunkTargetTokens: settings.chunkTargetTokens,
       tone: payload.tone ?? settings.tone,
       polishPass: payload.polishPass ?? settings.polishPass,
-      llmBaseUrl: settings.llmBaseUrlOverride.trim() || undefined,
-      llmProvider: settings.llmBaseUrlOverride.trim() ? settings.llmProvider : undefined
+      ...buildLlmOverridePayload(settings)
     })
   });
 

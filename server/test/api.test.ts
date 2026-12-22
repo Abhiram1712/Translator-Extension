@@ -265,6 +265,7 @@ test('API end-to-end: health, SSE text translation, document continuity + glossa
     assert.equal(polishedBlocks[1].translation, 'Qwen runs smoothly inside 6 GB of VRAM.');
   } finally {
     await app.close();
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await cache.flush();
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 3 });
   }
 });

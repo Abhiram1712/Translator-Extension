@@ -7,6 +7,40 @@ import {
   withExponentialBackoff
 } from './retry.js';
 
+/**
+ * Resolves the OpenAI-compatible resource URL cleanly across:
+ * - Google AI Studio Gemini OpenAI endpoint (`.../v1beta/openai` -> `.../v1beta/openai/chat/completions`)
+ * - Standard OpenAI / vLLM / Ollama OpenAI endpoints (`.../v1` -> `.../v1/chat/completions`)
+ * - Bare llama.cpp / local host bases (`http://localhost:8080` -> `http://localhost:8080/v1/chat/completions`)
+ */
+export function buildOpenAIEndpoint(
+  baseUrl: string,
+  resource: 'chat/completions' | 'models'
+): string {
+  const clean = baseUrl.trim().replace(/\/+$/, '');
+  if (clean.endsWith('/chat/completions')) {
+    return resource === 'chat/completions'
+      ? clean
+      : clean.replace(/\/chat\/completions$/, '/models');
+  }
+  if (clean.endsWith('/models')) {
+    return resource === 'models' ? clean : clean.replace(/\/models$/, '/chat/completions');
+  }
+  if (/\/(v1|openai)$/i.test(clean)) {
+    return `${clean}/${resource}`;
+  }
+  return `${clean}/v1/${resource}`;
+}
+
+function buildAuthHeaders(apiKey?: string): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = apiKey?.trim();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
 function combineSignals(parentSignal: AbortSignal | undefined, timeoutMs: number): {
   signal: AbortSignal;
   cleanup: () => void;
@@ -49,23 +83,24 @@ export class LocalLLMClient implements LLMClient {
     this.config = config;
   }
 
-  private resolveTarget(options?: Pick<LLMChatOptions, 'baseUrl' | 'provider'>): {
+  private resolveTarget(
+    options?: Pick<LLMChatOptions, 'baseUrl' | 'provider' | 'apiKey'>
+  ): {
     baseUrl: string;
     provider: LLMProviderType;
+    apiKey: string;
   } {
     const rawUrl = (options?.baseUrl ?? this.config.llmBaseUrl).trim().replace(/\/+$/, '');
     const provider = options?.provider ?? this.config.llmProvider;
-    return { baseUrl: rawUrl, provider };
+    const apiKey = (options?.apiKey ?? this.config.llmApiKey).trim();
+    return { baseUrl: rawUrl, provider, apiKey };
   }
 
   async chat(options: LLMChatOptions): Promise<string> {
-    return withExponentialBackoff(
-      () => this.executeChatOnce(options),
-      {
-        maxRetries: this.config.maxRetries,
-        signal: options.signal
-      }
-    );
+    return withExponentialBackoff(() => this.executeChatOnce(options), {
+      maxRetries: this.config.maxRetries,
+      signal: options.signal
+    });
   }
 
   async chatStream(options: LLMChatOptions, onDelta: (delta: string) => void): Promise<string> {
@@ -89,14 +124,19 @@ export class LocalLLMClient implements LLMClient {
   }
 
   private async executeChatOnce(options: LLMChatOptions): Promise<string> {
-    const { baseUrl, provider } = this.resolveTarget(options);
-    // Strict 8192 context cap for 6 GB VRAM safety
+    const { baseUrl, provider, apiKey } = this.resolveTarget(options);
+    // Strict 8192 context cap for local 6 GB VRAM safety
     const enforcedNumCtx = Math.min(options.numCtx || this.config.numCtx, 8192);
-    const { signal, cleanup, didTimeout } = combineSignals(options.signal, this.config.requestTimeoutMs);
+    const { signal, cleanup, didTimeout } = combineSignals(
+      options.signal,
+      this.config.requestTimeoutMs
+    );
 
     try {
       const endpoint =
-        provider === 'openai' ? `${baseUrl}/v1/chat/completions` : `${baseUrl}/api/chat`;
+        provider === 'openai'
+          ? buildOpenAIEndpoint(baseUrl, 'chat/completions')
+          : `${baseUrl}/api/chat`;
 
       const payload =
         provider === 'openai'
@@ -105,7 +145,6 @@ export class LocalLLMClient implements LLMClient {
               messages: options.messages,
               temperature: options.temperature,
               max_tokens: options.maxPredictTokens,
-              n_ctx: enforcedNumCtx,
               stream: false
             }
           : {
@@ -121,7 +160,7 @@ export class LocalLLMClient implements LLMClient {
 
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAuthHeaders(apiKey),
         body: JSON.stringify(payload),
         signal
       });
@@ -155,7 +194,11 @@ export class LocalLLMClient implements LLMClient {
       throw new PermanentLLMError('Malformed Ollama response from LLM backend');
     } catch (err) {
       if (didTimeout()) {
-        throw new TransientLLMError(`LLM request timed out after ${this.config.requestTimeoutMs}ms`, 408, err);
+        throw new TransientLLMError(
+          `LLM request timed out after ${this.config.requestTimeoutMs}ms`,
+          408,
+          err
+        );
       }
       if (err instanceof PermanentLLMError || err instanceof TransientLLMError) {
         throw err;
@@ -164,7 +207,7 @@ export class LocalLLMClient implements LLMClient {
         throw err;
       }
       throw new TransientLLMError(
-        err instanceof Error ? err.message : 'Failed to reach local LLM backend',
+        err instanceof Error ? err.message : 'Failed to reach LLM backend',
         undefined,
         err
       );
@@ -177,13 +220,18 @@ export class LocalLLMClient implements LLMClient {
     options: LLMChatOptions,
     onDelta: (delta: string) => void
   ): Promise<string> {
-    const { baseUrl, provider } = this.resolveTarget(options);
+    const { baseUrl, provider, apiKey } = this.resolveTarget(options);
     const enforcedNumCtx = Math.min(options.numCtx || this.config.numCtx, 8192);
-    const { signal, cleanup, didTimeout } = combineSignals(options.signal, this.config.requestTimeoutMs);
+    const { signal, cleanup, didTimeout } = combineSignals(
+      options.signal,
+      this.config.requestTimeoutMs
+    );
 
     try {
       const endpoint =
-        provider === 'openai' ? `${baseUrl}/v1/chat/completions` : `${baseUrl}/api/chat`;
+        provider === 'openai'
+          ? buildOpenAIEndpoint(baseUrl, 'chat/completions')
+          : `${baseUrl}/api/chat`;
 
       const payload =
         provider === 'openai'
@@ -192,7 +240,6 @@ export class LocalLLMClient implements LLMClient {
               messages: options.messages,
               temperature: options.temperature,
               max_tokens: options.maxPredictTokens,
-              n_ctx: enforcedNumCtx,
               stream: true
             }
           : {
@@ -208,7 +255,7 @@ export class LocalLLMClient implements LLMClient {
 
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildAuthHeaders(apiKey),
         body: JSON.stringify(payload),
         signal
       });
@@ -250,14 +297,18 @@ export class LocalLLMClient implements LLMClient {
             try {
               const parsed = JSON.parse(jsonPart) as {
                 choices?: Array<{ delta?: { content?: string } }>;
+                error?: { message?: string };
               };
+              if (parsed.error?.message) {
+                throw new PermanentLLMError(parsed.error.message);
+              }
               const delta = parsed.choices?.[0]?.delta?.content ?? '';
               if (delta) {
                 fullText += delta;
                 onDelta(delta);
               }
-            } catch {
-              // Ignore partial non-JSON lines
+            } catch (parseErr) {
+              if (parseErr instanceof PermanentLLMError) throw parseErr;
             }
           } else {
             try {
@@ -284,7 +335,11 @@ export class LocalLLMClient implements LLMClient {
       return fullText;
     } catch (err) {
       if (didTimeout()) {
-        throw new TransientLLMError(`LLM stream timed out after ${this.config.requestTimeoutMs}ms`, 408, err);
+        throw new TransientLLMError(
+          `LLM stream timed out after ${this.config.requestTimeoutMs}ms`,
+          408,
+          err
+        );
       }
       if (err instanceof PermanentLLMError || err instanceof TransientLLMError) {
         throw err;
@@ -293,7 +348,7 @@ export class LocalLLMClient implements LLMClient {
         throw err;
       }
       throw new TransientLLMError(
-        err instanceof Error ? err.message : 'Failed to stream from local LLM backend',
+        err instanceof Error ? err.message : 'Failed to stream from LLM backend',
         undefined,
         err
       );
@@ -302,45 +357,66 @@ export class LocalLLMClient implements LLMClient {
     }
   }
 
-  async checkHealth(baseUrlOverride?: string, providerOverride?: LLMProviderType): Promise<{
+  async checkHealth(
+    baseUrlOverride?: string,
+    providerOverride?: LLMProviderType,
+    apiKeyOverride?: string
+  ): Promise<{
     reachable: boolean;
     provider: LLMProviderType;
     baseUrl: string;
+    hasApiKey: boolean;
     models: string[];
     error?: string;
   }> {
-    const { baseUrl, provider } = this.resolveTarget({
+    const { baseUrl, provider, apiKey } = this.resolveTarget({
       baseUrl: baseUrlOverride,
-      provider: providerOverride
+      provider: providerOverride,
+      apiKey: apiKeyOverride
     });
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const endpoint = provider === 'openai' ? `${baseUrl}/v1/models` : `${baseUrl}/api/tags`;
-      const res = await fetch(endpoint, { signal: controller.signal });
+      const endpoint =
+        provider === 'openai'
+          ? buildOpenAIEndpoint(baseUrl, 'models')
+          : `${baseUrl}/api/tags`;
+
+      const headers: Record<string, string> = {};
+      if (apiKey) {
+        headers.Authorization = `Bearer ${apiKey}`;
+      }
+
+      const res = await fetch(endpoint, { headers, signal: controller.signal });
       if (!res.ok) {
+        const bodyText = await res.text().catch(() => '');
         return {
           reachable: false,
           provider,
           baseUrl,
+          hasApiKey: Boolean(apiKey),
           models: [],
-          error: `HTTP ${res.status} from ${endpoint}`
+          error: `HTTP ${res.status} from ${endpoint}${bodyText ? `: ${bodyText.slice(0, 160)}` : ''}`
         };
       }
       const data = (await res.json()) as {
         models?: Array<{ name?: string }>;
         data?: Array<{ id?: string }>;
       };
+      const isGemini = baseUrl.includes('generativelanguage.googleapis.com');
       const models =
         provider === 'openai'
-          ? (data.data ?? []).map((m) => m.id).filter((id): id is string => Boolean(id))
+          ? (data.data ?? [])
+              .map((m) => (isGemini && m.id ? m.id.replace(/^models\//, '') : m.id))
+              .filter((id): id is string => Boolean(id))
           : (data.models ?? []).map((m) => m.name).filter((name): name is string => Boolean(name));
 
       return {
         reachable: true,
         provider,
         baseUrl,
+        hasApiKey: Boolean(apiKey),
         models
       };
     } catch (err) {
@@ -348,6 +424,7 @@ export class LocalLLMClient implements LLMClient {
         reachable: false,
         provider,
         baseUrl,
+        hasApiKey: Boolean(apiKey),
         models: [],
         error: err instanceof Error ? err.message : 'Connection failed'
       };

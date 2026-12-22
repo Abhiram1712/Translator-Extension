@@ -38,7 +38,7 @@ export async function createApp(overrides?: {
   await app.register(cors, {
     origin: config.corsOrigin === '*' ? true : config.corsOrigin.split(',').map((s) => s.trim()),
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-LLM-API-Key'],
     credentials: false
   });
 
@@ -49,6 +49,10 @@ export async function createApp(overrides?: {
 
   const cache = overrides?.cache ?? new TranslationCache(config.cacheFilePath, config.cacheMaxMemoryEntries);
   await cache.init();
+
+  app.addHook('onClose', async () => {
+    await cache.flush();
+  });
 
   const llm = overrides?.llmClient ?? new LocalLLMClient(config);
   const translator = new TranslationService(config, llm, cache);

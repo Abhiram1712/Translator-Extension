@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loadConfig } from '../src/config.js';
+import { LocalLLMClient, buildOpenAIEndpoint } from '../src/llm/provider.js';
+
+test('buildOpenAIEndpoint handles Gemini v1beta/openai, /v1, and bare host URLs', () => {
+  assert.equal(
+    buildOpenAIEndpoint('https://generativelanguage.googleapis.com/v1beta/openai', 'chat/completions'),
+    'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+  );
+  assert.equal(
+    buildOpenAIEndpoint('https://generativelanguage.googleapis.com/v1beta/openai/', 'models'),
+    'https://generativelanguage.googleapis.com/v1beta/openai/models'
+  );
+  assert.equal(
+    buildOpenAIEndpoint('https://api.openai.com/v1', 'chat/completions'),
+    'https://api.openai.com/v1/chat/completions'
+  );
+  assert.equal(
+    buildOpenAIEndpoint('http://localhost:8080', 'chat/completions'),
+    'http://localhost:8080/v1/chat/completions'
+  );
+  assert.equal(
+    buildOpenAIEndpoint('http://localhost:8080', 'models'),
+    'http://localhost:8080/v1/models'
+  );
+});
+
+test('loadConfig reads LLM_PROVIDER, LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL', () => {
+  const prev = {
+    LLM_PROVIDER: process.env.LLM_PROVIDER,
+    LLM_BASE_URL: process.env.LLM_BASE_URL,
+    LLM_API_KEY: process.env.LLM_API_KEY,
+    LLM_MODEL: process.env.LLM_MODEL
+  };
+
+  try {
+    process.env.LLM_PROVIDER = 'openai';
+    process.env.LLM_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
+    process.env.LLM_API_KEY = 'AIzaTestKey123';
+    process.env.LLM_MODEL = 'gemini-3.5-flash-lite';
+
+    const cfg = loadConfig();
+    assert.equal(cfg.llmProvider, 'openai');
+    assert.equal(cfg.llmBaseUrl, 'https://generativelanguage.googleapis.com/v1beta/openai');
+    assert.equal(cfg.llmApiKey, 'AIzaTestKey123');
+    assert.equal(cfg.defaultModel, 'gemini-3.5-flash-lite');
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('LocalLLMClient sends Bearer LLM_API_KEY and standard OpenAI payload for Gemini endpoint', async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: Array<{ url: string; headers: Record<string, string>; body?: Record<string, unknown> }> = [];
+
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+    requests.push({ url, headers, body });
+
+    if (url.endsWith('/models')) {
+      return new Response(
+        JSON.stringify({ data: [{ id: 'models/gemini-3.5-flash-lite' }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (body?.stream === true) {
+      const sse = [
+        'data: {"choices":[{"delta":{"content":"Hello "}}]}',
+        '',
+        'data: {"choices":[{"delta":{"content":"Gemini."}}]}',
+        '',
+        'data: [DONE]',
+        ''
+      ].join('\n');
+      return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }
+
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content: 'Gemini translation.' } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const baseCfg = loadConfig();
+    const client = new LocalLLMClient({
+      ...baseCfg,
+      llmProvider: 'openai',
+      llmBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      llmApiKey: 'test-gemini-key',
+      defaultModel: 'gemini-3.5-flash-lite'
+    });
+
+    const health = await client.checkHealth();
+    assert.equal(health.reachable, true);
+    assert.equal(health.hasApiKey, true);
+    assert.deepEqual(health.models, ['gemini-3.5-flash-lite']);
+    assert.equal(requests[0].url, 'https://generativelanguage.googleapis.com/v1beta/openai/models');
+    assert.equal(requests[0].headers.Authorization, 'Bearer test-gemini-key');
+
+    const reply = await client.chat({
+      model: 'gemini-3.5-flash-lite',
+      messages: [{ role: 'user', content: '你好' }],
+      numCtx: 8192,
+      maxPredictTokens: 1024,
+      temperature: 0.2
+    });
+    assert.equal(reply, 'Gemini translation.');
+    assert.equal(
+      requests[1].url,
+      'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+    );
+    assert.equal(requests[1].headers.Authorization, 'Bearer test-gemini-key');
+    assert.equal(requests[1].body?.n_ctx, undefined);
+    assert.equal(requests[1].body?.model, 'gemini-3.5-flash-lite');
+
+    const streamed: string[] = [];
+    const full = await client.chatStream(
+      {
+        model: 'gemini-3.5-flash-lite',
+        messages: [{ role: 'user', content: '你好' }],
+        numCtx: 8192,
+        maxPredictTokens: 1024,
+        temperature: 0.2
+      },
+      (d) => streamed.push(d)
+    );
+    assert.equal(full, 'Hello Gemini.');
+    assert.deepEqual(streamed, ['Hello ', 'Gemini.']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

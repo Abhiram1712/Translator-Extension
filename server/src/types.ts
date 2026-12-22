@@ -77,6 +77,7 @@ export interface TranslateTextRequest {
   polishPass?: boolean;
   llmBaseUrl?: string;
   llmProvider?: LLMProviderType;
+  llmApiKey?: string;
 }
 
 export interface TranslateDocumentRequest {
@@ -94,6 +95,7 @@ export interface TranslateDocumentRequest {
   polishPass?: boolean;
   llmBaseUrl?: string;
   llmProvider?: LLMProviderType;
+  llmApiKey?: string;
 }
 
 export interface GlossaryUpdateRequest {
@@ -118,6 +120,7 @@ export interface LLMChatOptions {
   temperature: number;
   baseUrl?: string;
   provider?: LLMProviderType;
+  apiKey?: string;
   signal?: AbortSignal;
 }
 
@@ -129,10 +132,15 @@ export interface LLMStreamDelta {
 export interface LLMClient {
   chat(options: LLMChatOptions): Promise<string>;
   chatStream(options: LLMChatOptions, onDelta: (delta: string) => void): Promise<string>;
-  checkHealth(baseUrl?: string, provider?: LLMProviderType): Promise<{
+  checkHealth(
+    baseUrl?: string,
+    provider?: LLMProviderType,
+    apiKey?: string
+  ): Promise<{
     reachable: boolean;
     provider: LLMProviderType;
     baseUrl: string;
+    hasApiKey?: boolean;
     models: string[];
     error?: string;
   }>;

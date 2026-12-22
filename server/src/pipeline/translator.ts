@@ -59,6 +59,7 @@ interface InternalJobState {
   lockedSet: Set<string>;
   tone: TranslationTone;
   polishPass: boolean;
+  llmApiKey?: string;
   abortController: AbortController;
   blockMap: Map<string, DocumentBlockInput>;
 }
@@ -173,6 +174,7 @@ export class TranslationService {
         temperature: this.config.temperature,
         baseUrl: request.llmBaseUrl,
         provider: request.llmProvider,
+        apiKey: request.llmApiKey,
         signal: options?.signal
       };
 
@@ -201,6 +203,7 @@ export class TranslationService {
           temperature: Math.min(this.config.temperature, 0.2),
           baseUrl: request.llmBaseUrl,
           provider: request.llmProvider,
+          apiKey: request.llmApiKey,
           signal: options?.signal
         };
 
@@ -309,6 +312,7 @@ export class TranslationService {
       lockedSet,
       tone,
       polishPass,
+      llmApiKey: request.llmApiKey,
       abortController: new AbortController(),
       blockMap
     };
@@ -323,7 +327,7 @@ export class TranslationService {
   }
 
   private async processDocumentJob(state: InternalJobState): Promise<void> {
-    const { job, lockedSet, tone, polishPass, abortController, blockMap } = state;
+    const { job, lockedSet, tone, polishPass, llmApiKey, abortController, blockMap } = state;
     job.status = 'running';
     job.updatedAt = Date.now();
 
@@ -395,6 +399,7 @@ export class TranslationService {
               temperature: this.config.temperature,
               baseUrl: job.llmBaseUrl,
               provider: job.llmProvider as LLMProviderType | undefined,
+              apiKey: llmApiKey,
               signal: abortController.signal
             })
           );
@@ -422,6 +427,7 @@ export class TranslationService {
                 temperature: Math.min(this.config.temperature, 0.2),
                 baseUrl: job.llmBaseUrl,
                 provider: job.llmProvider as LLMProviderType | undefined,
+                apiKey: llmApiKey,
                 signal: abortController.signal
               })
             );

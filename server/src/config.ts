@@ -23,6 +23,7 @@ export interface ServerConfig {
   port: number;
   llmProvider: LLMProviderType;
   llmBaseUrl: string;
+  llmApiKey: string;
   defaultModel: string;
   /** Strictly capped at 8192 to keep Qwen2.5-7B-Instruct (4-bit) + q8_0 KV cache inside 6 GB VRAM. */
   numCtx: number;
@@ -40,15 +41,19 @@ export interface ServerConfig {
 }
 
 export function loadConfig(): ServerConfig {
-  const providerRaw = (process.env.LLM_PROVIDER ?? 'ollama').toLowerCase();
+  const providerRaw = (process.env.LLM_PROVIDER ?? 'ollama').toLowerCase().trim();
   const llmProvider: LLMProviderType = providerRaw === 'openai' ? 'openai' : 'ollama';
+
+  const defaultModel =
+    (process.env.LLM_MODEL || process.env.DEFAULT_MODEL || 'qwen2.5:7b-instruct-q4_K_M').trim();
 
   return {
     host: process.env.HOST ?? '0.0.0.0',
     port: parseIntEnv('PORT', 8787, 1, 65535),
     llmProvider,
-    llmBaseUrl: (process.env.LLM_BASE_URL ?? 'http://localhost:11434').replace(/\/+$/, ''),
-    defaultModel: process.env.DEFAULT_MODEL ?? 'qwen2.5:7b-instruct-q4_K_M',
+    llmBaseUrl: (process.env.LLM_BASE_URL ?? 'http://localhost:11434').trim().replace(/\/+$/, ''),
+    llmApiKey: (process.env.LLM_API_KEY ?? '').trim(),
+    defaultModel,
     numCtx: parseIntEnv('NUM_CTX', 8192, 2048, 8192),
     maxPredictTokens: parseIntEnv('MAX_PREDICT_TOKENS', 3600, 256, 4096),
     temperature: parseFloatEnv('TEMPERATURE', 0.2, 0, 1.5),

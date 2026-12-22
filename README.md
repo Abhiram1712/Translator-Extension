@@ -88,7 +88,19 @@ If you prefer `llama.cpp` with an OpenAI-compatible API (`qwen2.5-7b-instruct-q4
 .\llama-server.exe -m .\qwen2.5-7b-instruct-q4_k_m.gguf --host 0.0.0.0 --port 11434 --ctx-size 8192 --cache-type-k q8_0 --cache-type-v q8_0 -ngl 99
 ```
 
-Set `LLM_PROVIDER=openai` in `server/.env` (or switch the **Provider** dropdown to **llama.cpp / OpenAI** in the extension Settings).
+Set `LLM_PROVIDER=openai` in `server/.env` (or switch the **Provider** dropdown in the extension Settings).
+
+### Alternative: Using Google Gemini API (AI Studio OpenAI-Compatible Endpoint)
+You can also route inference through Google AI Studio's OpenAI-compatible endpoint by setting these values in `server/.env`:
+
+```env
+LLM_PROVIDER=openai
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+LLM_API_KEY=your_aistudio_api_key_here
+LLM_MODEL=gemini-3.5-flash-lite
+```
+
+*(Keep **Model** and **Provider** in extension Settings set to **Use Server .env Default** / blank so the extension automatically uses `LLM_MODEL` from `server/.env`, or pick the **Gemini AI Studio** preset in extension Settings.)*
 
 ---
 

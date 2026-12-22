@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startDocumentTranslation, streamTranslateText } from '../src/shared/api.ts';
+import { checkServerHealth, startDocumentTranslation, streamTranslateText } from '../src/shared/api.ts';
 import { DEFAULT_SETTINGS } from '../src/shared/types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -101,6 +101,51 @@ test('startDocumentTranslation forwards tone and polishPass parameters', async (
     assert.equal(res.jobId, 'job-123');
     assert.equal(capturedBody.tone, 'technical');
     assert.equal(capturedBody.polishPass, true);
+    assert.equal(capturedBody.model, undefined);
+    assert.equal(capturedBody.llmProvider, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('checkServerHealth sends X-LLM-API-Key in header rather than URL query string', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedHeaders: Record<string, string> = {};
+
+  globalThis.fetch = (async (input, init) => {
+    capturedUrl = String(input);
+    capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+    return new Response(
+      JSON.stringify({
+        status: 'ok',
+        service: 'qwen-translator-server',
+        defaultModel: 'gemini-3.5-flash-lite',
+        numCtx: 8192,
+        chunkRange: { min: 1500, default: 1850, max: 2200 },
+        cacheEntries: 0,
+        llm: {
+          reachable: true,
+          provider: 'openai',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+          hasApiKey: true,
+          models: ['gemini-3.5-flash-lite']
+        }
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await checkServerHealth({
+      backendUrl: 'http://localhost:8787',
+      llmBaseUrlOverride: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      llmApiKey: 'AIzaSecretOverride',
+      llmProvider: 'openai'
+    });
+    assert.equal(res.defaultModel, 'gemini-3.5-flash-lite');
+    assert.ok(!capturedUrl.includes('AIzaSecretOverride'));
+    assert.equal(capturedHeaders['X-LLM-API-Key'], 'AIzaSecretOverride');
   } finally {
     globalThis.fetch = originalFetch;
   }

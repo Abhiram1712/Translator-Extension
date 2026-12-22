@@ -4,7 +4,7 @@ import { checkServerHealth } from '../../shared/api';
 import type {
   ExtensionSettings,
   HealthResponse,
-  LLMProviderType,
+  LLMProviderSetting,
   PageDisplayMode,
   ThemeMode,
   TranslationTone
@@ -95,12 +95,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave }
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <label className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold">LLM Model</span>
+            <span className="font-semibold">LLM Model Override (optional)</span>
             <input
               type="text"
               value={draft.model}
               onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-              placeholder="qwen2.5:7b-instruct-q4_K_M"
+              placeholder="Server default (e.g. gemini-3.5-flash-lite)"
               className="glass-input rounded-xl px-3 py-2.5 text-xs font-mono"
             />
           </label>
@@ -110,23 +110,82 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave }
             <select
               value={draft.llmProvider}
               onChange={(e) =>
-                setDraft({ ...draft, llmProvider: e.target.value as LLMProviderType })
+                setDraft({ ...draft, llmProvider: e.target.value as LLMProviderSetting })
               }
               className="glass-input rounded-xl px-3 py-2.5 text-xs"
             >
+              <option value="server">Use Server .env Default</option>
               <option value="ollama">Ollama (/api/chat)</option>
-              <option value="openai">llama.cpp / OpenAI (/v1/chat/completions)</option>
+              <option value="openai">OpenAI / Gemini AI Studio</option>
             </select>
           </label>
         </div>
 
         <label className="flex flex-col gap-1 text-xs">
-          <span className="font-semibold">Optional Upstream LLM URL Override (e.g. http://localhost:11434)</span>
+          <span className="font-semibold">Optional Upstream LLM URL Override</span>
           <input
             type="text"
             value={draft.llmBaseUrlOverride}
             onChange={(e) => setDraft({ ...draft, llmBaseUrlOverride: e.target.value })}
-            placeholder="Leave empty to use server .env (http://localhost:11434)"
+            placeholder="Empty = server .env (e.g. https://generativelanguage.googleapis.com/v1beta/openai)"
+            className="glass-input rounded-xl px-3 py-2 text-xs font-mono"
+          />
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            <button
+              type="button"
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  llmProvider: 'server',
+                  llmBaseUrlOverride: '',
+                  llmApiKey: '',
+                  model: ''
+                })
+              }
+              className="glass-btn-secondary px-2.5 py-1 rounded-md text-[11px] cursor-pointer"
+            >
+              Use Server .env
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  llmProvider: 'openai',
+                  llmBaseUrlOverride: 'https://generativelanguage.googleapis.com/v1beta/openai',
+                  model: 'gemini-3.5-flash-lite'
+                })
+              }
+              className="glass-btn-secondary px-2.5 py-1 rounded-md text-[11px] cursor-pointer"
+            >
+              Gemini AI Studio
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  llmProvider: 'ollama',
+                  llmBaseUrlOverride: 'http://localhost:11434',
+                  llmApiKey: '',
+                  model: 'qwen2.5:7b-instruct-q4_K_M'
+                })
+              }
+              className="glass-btn-secondary px-2.5 py-1 rounded-md text-[11px] cursor-pointer"
+            >
+              Local Ollama
+            </button>
+          </div>
+        </label>
+
+        <label className="flex flex-col gap-1 text-xs">
+          <span className="font-semibold">Optional API Key Override (LLM_API_KEY)</span>
+          <input
+            type="password"
+            value={draft.llmApiKey}
+            onChange={(e) => setDraft({ ...draft, llmApiKey: e.target.value })}
+            placeholder="Leave empty to use server .env LLM_API_KEY"
+            autoComplete="off"
             className="glass-input rounded-xl px-3 py-2 text-xs font-mono"
           />
         </label>
@@ -135,11 +194,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave }
           <div className="rounded-xl p-2.5 text-xs bg-emerald-500/15 border border-emerald-500/30 flex flex-col gap-1">
             <div className="font-semibold flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 className="w-4 h-4" />
-              Server Connected · num_ctx={health.numCtx} (6 GB VRAM Safe)
+              Server Connected · Default: {health.defaultModel}
             </div>
             <div className="text-muted">
               LLM ({health.llm.provider} @ {health.llm.baseUrl}):{' '}
               {health.llm.reachable ? 'Reachable' : `Unreachable (${health.llm.error})`}
+              {health.llm.hasApiKey ? ' · API key set' : ''}
             </div>
             {health.llm.models.length > 0 && (
               <div className="flex flex-wrap gap-1 pt-1">

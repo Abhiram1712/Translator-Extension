@@ -1,4 +1,5 @@
 export type LLMProviderType = 'ollama' | 'openai';
+export type LLMProviderSetting = 'server' | LLMProviderType;
 export type TranslationTone = 'natural' | 'formal' | 'technical' | 'faithful';
 export type PageDisplayMode = 'in-place' | 'bilingual' | 'side-panel';
 export type ThemeMode = 'auto' | 'dark' | 'light';
@@ -8,7 +9,8 @@ export type GlossaryMap = Record<string, string>;
 export interface ExtensionSettings {
   backendUrl: string;
   llmBaseUrlOverride: string;
-  llmProvider: LLMProviderType;
+  llmApiKey: string;
+  llmProvider: LLMProviderSetting;
   model: string;
   chunkTargetTokens: number;
   tone: TranslationTone;
@@ -22,8 +24,9 @@ export interface ExtensionSettings {
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   backendUrl: 'http://localhost:8787',
   llmBaseUrlOverride: '',
-  llmProvider: 'ollama',
-  model: 'qwen2.5:7b-instruct-q4_K_M',
+  llmApiKey: '',
+  llmProvider: 'server',
+  model: '',
   chunkTargetTokens: 1850,
   tone: 'natural',
   polishPass: false,
@@ -87,6 +90,7 @@ export interface TranslationJob {
 export interface HealthResponse {
   status: string;
   service: string;
+  llmProvider?: LLMProviderType;
   defaultModel: string;
   numCtx: number;
   chunkRange: {
@@ -99,6 +103,7 @@ export interface HealthResponse {
     reachable: boolean;
     provider: LLMProviderType;
     baseUrl: string;
+    hasApiKey?: boolean;
     models: string[];
     error?: string;
   };
@@ -129,7 +134,13 @@ export type ExtensionMessage =
   | { type: 'TRANSLATE_PAGE_FROM_CONTENT' }
   | { type: 'SETTINGS_UPDATED'; settings: ExtensionSettings }
   | { type: 'OPEN_FULL_PANEL' }
-  | { type: 'HEALTH_CHECK'; backendUrl?: string; llmBaseUrlOverride?: string; llmProvider?: LLMProviderType }
+  | {
+      type: 'HEALTH_CHECK';
+      backendUrl?: string;
+      llmBaseUrlOverride?: string;
+      llmApiKey?: string;
+      llmProvider?: LLMProviderSetting;
+    }
   | {
       type: 'API_REQUEST';
       method: 'GET' | 'POST' | 'DELETE';

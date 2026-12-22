@@ -13,14 +13,19 @@ export function registerHealthRoutes(
   deps: { config: ServerConfig; llm: LLMClient; cache: TranslationCache }
 ): void {
   const handler = async (request: FastifyRequest<{ Querystring: HealthQuery }>) => {
+    const rawHeaderKey = request.headers['x-llm-api-key'];
+    const apiKeyOverride = typeof rawHeaderKey === 'string' ? rawHeaderKey.trim() : undefined;
+
     const llmStatus = await deps.llm.checkHealth(
       request.query?.llmBaseUrl,
-      request.query?.llmProvider
+      request.query?.llmProvider,
+      apiKeyOverride || undefined
     );
 
     return {
       status: 'ok',
       service: 'qwen-translator-server',
+      llmProvider: deps.config.llmProvider,
       defaultModel: deps.config.defaultModel,
       numCtx: deps.config.numCtx,
       chunkRange: {

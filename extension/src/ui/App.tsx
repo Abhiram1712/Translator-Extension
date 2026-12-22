@@ -33,11 +33,16 @@ export const App: React.FC<AppProps> = ({ surface }) => {
   const [loaded, setLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('page');
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
+  const [serverInfo, setServerInfo] = useState<{ model: string; provider: string } | null>(null);
 
   const probeHealth = useCallback(async (s: ExtensionSettings) => {
     try {
       const res = await checkServerHealth(s);
       setServerOnline(res.llm.reachable);
+      setServerInfo({
+        model: s.model.trim() || res.defaultModel,
+        provider: res.llm.provider
+      });
     } catch {
       setServerOnline(false);
     }
@@ -139,7 +144,7 @@ export const App: React.FC<AppProps> = ({ surface }) => {
                 />
                 <span className="truncate">
                   {serverOnline === true
-                    ? `${settings.model} · 8K ctx`
+                    ? `${settings.model.trim() || serverInfo?.model || 'Server Default'} · ${serverInfo?.provider ?? '8K ctx'}`
                     : serverOnline === false
                       ? 'Backend offline (check Settings)'
                       : 'Checking local server…'}

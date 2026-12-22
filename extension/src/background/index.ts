@@ -142,6 +142,7 @@ api.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRespon
         const health = await checkServerHealth({
           backendUrl: message.backendUrl ?? settings.backendUrl,
           llmBaseUrlOverride: message.llmBaseUrlOverride ?? settings.llmBaseUrlOverride,
+          llmApiKey: message.llmApiKey ?? settings.llmApiKey,
           llmProvider: message.llmProvider ?? settings.llmProvider
         });
         sendResponse({ ok: true, data: health });
