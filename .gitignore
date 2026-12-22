@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-firefox/
+server/dist/
+server/data/
+extension/dist/
+extension/dist-firefox/
+.env
+*.log
+.DS_Store

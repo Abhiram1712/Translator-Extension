@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+}
+
+.qwen-ui-shell {
+  --bg-grad-1: #eff6ff;
+  --bg-grad-2: #e0f2fe;
+  --bg-grad-3: #f8fafc;
+  --glass-surface: rgba(255, 255, 255, 0.78);
+  --glass-surface-strong: rgba(255, 255, 255, 0.9);
+  --glass-border: rgba(15, 23, 42, 0.12);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --chip-bg: rgba(15, 23, 42, 0.06);
+  --accent: #0284c7;
+  --accent-grad: linear-gradient(135deg, #2563eb, #0284c7);
+  background: radial-gradient(circle at top left, var(--bg-grad-1), transparent 55%),
+    radial-gradient(circle at bottom right, var(--bg-grad-2), transparent 55%),
+    var(--bg-grad-3);
+  color: var(--text-primary);
+}
+
+.qwen-ui-shell[data-theme="dark"] {
+  --bg-grad-1: #0f172a;
+  --bg-grad-2: #0c4a6e;
+  --bg-grad-3: #020617;
+  --glass-surface: rgba(15, 23, 42, 0.72);
+  --glass-surface-strong: rgba(15, 23, 42, 0.88);
+  --glass-border: rgba(248, 250, 252, 0.14);
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --chip-bg: rgba(248, 250, 252, 0.08);
+  --accent: #38bdf8;
+}
+
+@media (prefers-color-scheme: dark) {
+  .qwen-ui-shell[data-theme="auto"] {
+    --bg-grad-1: #0f172a;
+    --bg-grad-2: #0c4a6e;
+    --bg-grad-3: #020617;
+    --glass-surface: rgba(15, 23, 42, 0.72);
+    --glass-surface-strong: rgba(15, 23, 42, 0.88);
+    --glass-border: rgba(248, 250, 252, 0.14);
+    --text-primary: #f8fafc;
+    --text-secondary: #cbd5e1;
+    --chip-bg: rgba(248, 250, 252, 0.08);
+    --accent: #38bdf8;
+  }
+}
+
+.glass-card {
+  background: var(--glass-surface);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--glass-border);
+}
+
+.glass-card-strong {
+  background: var(--glass-surface-strong);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid var(--glass-border);
+}
+
+.glass-input {
+  background: var(--chip-bg);
+  border: 1px solid var(--glass-border);
+  color: var(--text-primary);
+}
+
+.glass-input::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.75;
+}
+
+.glass-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.glass-btn-primary {
+  background: var(--accent-grad);
+  color: #ffffff;
+}
+
+.glass-btn-secondary {
+  background: var(--chip-bg);
+  border: 1px solid var(--glass-border);
+  color: var(--text-primary);
+}
+
+.text-muted {
+  color: var(--text-secondary);
+}
+
+body.is-popup {
+  margin: 0;
+  width: 100%;
+  min-width: 340px;
+  max-width: 460px;
+  min-height: 520px;
+}
+
+@media (min-width: 460px) {
+  body.is-popup {
+    width: 420px;
+  }
+}
+
+body.is-sidepanel {
+  margin: 0;
+  width: 100%;
+  min-height: 100vh;
+}

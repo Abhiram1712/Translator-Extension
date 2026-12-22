@@ -1,0 +1,246 @@
+import type {
+  ExtensionSettings,
+  GlossaryMap,
+  GlossaryResponse,
+  HealthResponse,
+  TranslationJob,
+  TranslationTone
+} from './types';
+
+function normalizeBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+export async function checkServerHealth(
+  settings: Pick<ExtensionSettings, 'backendUrl' | 'llmBaseUrlOverride' | 'llmProvider'>
+): Promise<HealthResponse> {
+  const base = normalizeBaseUrl(settings.backendUrl);
+  const params = new URLSearchParams();
+  if (settings.llmBaseUrlOverride.trim()) {
+    params.set('llmBaseUrl', settings.llmBaseUrlOverride.trim());
+    params.set('llmProvider', settings.llmProvider);
+  }
+  const qs = params.toString();
+  const url = `${base}/api/health${qs ? `?${qs}` : ''}`;
+
+  const res = await fetch(url, { method: 'GET' });
+  if (!res.ok) {
+    throw new Error(`Server health check failed (${res.status})`);
+  }
+  return (await res.json()) as HealthResponse;
+}
+
+export interface StreamTextCallbacks {
+  onPhase?: (phase: 'draft' | 'polish') => void;
+  onChunk: (delta: string, fullText: string, phase?: 'draft' | 'polish') => void;
+  onDone: (payload: {
+    translation: string;
+    tone?: TranslationTone;
+    polishPass?: boolean;
+    model: string;
+    cached: boolean;
+    durationMs: number;
+  }) => void;
+  onError: (message: string) => void;
+}
+
+export async function streamTranslateText(
+  settings: ExtensionSettings,
+  params: {
+    text: string;
+    tone?: TranslationTone;
+    polishPass?: boolean;
+    jobId?: string;
+    glossary?: GlossaryMap;
+    context?: string;
+  },
+  callbacks: StreamTextCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  const base = normalizeBaseUrl(settings.backendUrl);
+  const res = await fetch(`${base}/api/translate/text`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream'
+    },
+    body: JSON.stringify({
+      text: params.text,
+      model: settings.model,
+      tone: params.tone ?? settings.tone,
+      polishPass: params.polishPass ?? settings.polishPass,
+      jobId: params.jobId ?? settings.activeJobId,
+      glossary: params.glossary,
+      context: params.context,
+      stream: true,
+      llmBaseUrl: settings.llmBaseUrlOverride.trim() || undefined,
+      llmProvider: settings.llmBaseUrlOverride.trim() ? settings.llmProvider : undefined
+    }),
+    signal
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(errText || `HTTP ${res.status}`);
+  }
+
+  if (!res.body) {
+    throw new Error('Server returned an empty stream');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let currentEvent = 'message';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trimEnd();
+      if (!line) {
+        currentEvent = 'message';
+        continue;
+      }
+      if (line.startsWith('event:')) {
+        currentEvent = line.slice(6).trim();
+        continue;
+      }
+      if (line.startsWith('data:')) {
+        const jsonStr = line.slice(5).trim();
+        try {
+          const data = JSON.parse(jsonStr) as Record<string, unknown>;
+          if (currentEvent === 'phase') {
+            const phase = data.phase === 'polish' ? 'polish' : 'draft';
+            callbacks.onPhase?.(phase);
+          } else if (currentEvent === 'chunk') {
+            const phase = data.phase === 'polish' ? 'polish' : 'draft';
+            callbacks.onChunk(String(data.delta ?? ''), String(data.text ?? ''), phase);
+          } else if (currentEvent === 'done') {
+            callbacks.onDone({
+              translation: String(data.translation ?? ''),
+              tone: data.tone as TranslationTone | undefined,
+              polishPass: Boolean(data.polishPass),
+              model: String(data.model ?? settings.model),
+              cached: Boolean(data.cached),
+              durationMs: Number(data.durationMs ?? 0)
+            });
+          } else if (currentEvent === 'error') {
+            callbacks.onError(String(data.error ?? 'Translation failed'));
+          }
+        } catch {
+          // Ignore malformed partial SSE frames
+        }
+      }
+    }
+  }
+}
+
+export async function startDocumentTranslation(
+  settings: ExtensionSettings,
+  payload: {
+    text?: string;
+    blocks?: Array<{ id: string; tag: string; text: string }>;
+    title?: string;
+    url?: string;
+    tone?: TranslationTone;
+    polishPass?: boolean;
+    glossary?: GlossaryMap;
+    lockedTerms?: string[];
+  }
+): Promise<{
+  jobId: string;
+  status: string;
+  totalChunks: number;
+  estimatedTokens: number;
+  glossaryVersion: number;
+}> {
+  const base = normalizeBaseUrl(settings.backendUrl);
+  const res = await fetch(`${base}/api/translate/document`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...payload,
+      model: settings.model,
+      chunkTargetTokens: settings.chunkTargetTokens,
+      tone: payload.tone ?? settings.tone,
+      polishPass: payload.polishPass ?? settings.polishPass,
+      llmBaseUrl: settings.llmBaseUrlOverride.trim() || undefined,
+      llmProvider: settings.llmBaseUrlOverride.trim() ? settings.llmProvider : undefined
+    })
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error((err as { error?: string }).error || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function getDocumentStatus(
+  settings: Pick<ExtensionSettings, 'backendUrl'>,
+  jobId: string
+): Promise<TranslationJob> {
+  const base = normalizeBaseUrl(settings.backendUrl);
+  const res = await fetch(`${base}/api/translate/status/${encodeURIComponent(jobId)}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error((err as { error?: string }).error || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function cancelDocumentJob(
+  settings: Pick<ExtensionSettings, 'backendUrl'>,
+  jobId: string
+): Promise<TranslationJob> {
+  const base = normalizeBaseUrl(settings.backendUrl);
+  const res = await fetch(`${base}/api/translate/cancel/${encodeURIComponent(jobId)}`, {
+    method: 'POST'
+  });
+  if (!res.ok) {
+    throw new Error(`Cancel failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function getGlossary(
+  settings: Pick<ExtensionSettings, 'backendUrl'>,
+  jobId: string
+): Promise<GlossaryResponse> {
+  const base = normalizeBaseUrl(settings.backendUrl);
+  const res = await fetch(`${base}/api/glossary/${encodeURIComponent(jobId || 'default')}`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch glossary (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function updateGlossaryEntry(
+  settings: Pick<ExtensionSettings, 'backendUrl'>,
+  payload: {
+    jobId: string;
+    term?: string;
+    translation?: string;
+    entries?: GlossaryMap;
+    locked?: boolean;
+    remove?: boolean;
+  }
+): Promise<GlossaryResponse> {
+  const base = normalizeBaseUrl(settings.backendUrl);
+  const res = await fetch(`${base}/api/glossary`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error((err as { error?: string }).error || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
