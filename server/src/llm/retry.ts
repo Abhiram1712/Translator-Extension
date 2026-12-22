@@ -1,10 +1,12 @@
 export class TransientLLMError extends Error {
   readonly statusCode?: number;
+  readonly retryAfterMs?: number;
 
-  constructor(message: string, statusCode?: number, cause?: unknown) {
+  constructor(message: string, statusCode?: number, cause?: unknown, retryAfterMs?: number) {
     super(message, { cause });
     this.name = 'TransientLLMError';
     this.statusCode = statusCode;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -112,8 +114,11 @@ export async function withExponentialBackoff<T>(
       }
 
       const expDelay = Math.min(baseDelayMs * Math.pow(2, attempt), maxDelayMs);
+      const retryAfter = err instanceof TransientLLMError ? err.retryAfterMs : undefined;
+      const statusFloor =
+        err instanceof TransientLLMError && err.statusCode === 429 ? 1500 * Math.pow(2, attempt) : 0;
       const jitter = Math.floor(Math.random() * 250);
-      const delayMs = expDelay + jitter;
+      const delayMs = Math.max(expDelay, statusFloor, retryAfter ?? 0) + jitter;
       options.onRetry?.(attempt + 1, lastError, delayMs);
       await sleep(delayMs, options.signal);
     }

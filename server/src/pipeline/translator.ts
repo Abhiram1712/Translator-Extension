@@ -6,6 +6,7 @@ import type {
   JobStatus,
   LLMClient,
   LLMProviderType,
+  TranslateBatchRequest,
   TranslateDocumentRequest,
   TranslateTextRequest,
   TranslatedBlock,
@@ -13,6 +14,7 @@ import type {
   TranslationTone
 } from '../types.js';
 import { TranslationCache, buildCacheKey, hashText } from '../cache/cache.js';
+import { TransientLLMError } from '../llm/retry.js';
 import { splitBlocksIntoChunks, splitTextIntoChunks } from './chunker.js';
 import {
   extractTrailingSentences,
@@ -20,7 +22,9 @@ import {
   selectPromptGlossary
 } from './glossary.js';
 import {
+  BatchLineStreamParser,
   buildChunkTranslationMessages,
+  buildLiveBatchMessages,
   buildPolishPassMessages,
   buildTextTranslationMessages,
   parseChunkModelOutput,
@@ -30,22 +34,69 @@ import {
 } from './prompts.js';
 import { estimateTokens } from './tokenizer.js';
 
-class ConcurrencyLimiter {
+class RateLimitedQueue {
   private active = 0;
   private readonly queue: Array<() => void> = [];
   private readonly maxConcurrent: number;
+  private readonly cooldownMs: number;
+  private lastDispatchAt = 0;
+  private backoffUntil = 0;
 
-  constructor(maxConcurrent: number) {
+  constructor(maxConcurrent: number, cooldownMs = 0) {
     this.maxConcurrent = Math.max(1, maxConcurrent);
+    this.cooldownMs = Math.max(0, cooldownMs);
   }
 
-  async run<T>(fn: () => Promise<T>): Promise<T> {
+  private async waitTurn(signal?: AbortSignal): Promise<void> {
     if (this.active >= this.maxConcurrent) {
-      await new Promise<void>((resolve) => this.queue.push(resolve));
+      await new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) {
+          reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        const onAbort = () => {
+          const idx = this.queue.indexOf(entry);
+          if (idx !== -1) this.queue.splice(idx, 1);
+          reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+        };
+        const entry = () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        this.queue.push(entry);
+      });
     }
+
+    const now = Date.now();
+    const earliestNext = Math.max(this.lastDispatchAt + this.cooldownMs, this.backoffUntil);
+    if (earliestNext > now) {
+      const waitMs = earliestNext - now;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, waitMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+    this.lastDispatchAt = Date.now();
+  }
+
+  async run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    await this.waitTurn(signal);
     this.active++;
     try {
       return await fn();
+    } catch (err) {
+      if (err instanceof TransientLLMError && err.statusCode === 429) {
+        this.backoffUntil = Math.max(this.backoffUntil, Date.now() + 2500);
+      }
+      throw err;
     } finally {
       this.active--;
       const next = this.queue.shift();
@@ -68,14 +119,14 @@ export class TranslationService {
   private readonly config: ServerConfig;
   private readonly llm: LLMClient;
   private readonly cache: TranslationCache;
-  private readonly limiter: ConcurrencyLimiter;
+  private readonly limiter: RateLimitedQueue;
   private readonly jobs = new Map<string, InternalJobState>();
 
   constructor(config: ServerConfig, llm: LLMClient, cache: TranslationCache) {
     this.config = config;
     this.llm = llm;
     this.cache = cache;
-    this.limiter = new ConcurrencyLimiter(config.llmConcurrency);
+    this.limiter = new RateLimitedQueue(config.llmConcurrency, config.rateLimitCooldownMs);
   }
 
   private getEffectiveGlossary(jobId?: string, extraGlossary?: GlossaryMap): {
@@ -172,6 +223,7 @@ export class TranslationService {
         numCtx: this.config.numCtx,
         maxPredictTokens: Math.min(this.config.maxPredictTokens, 2048),
         temperature: this.config.temperature,
+        minimalThinking: !polishPass,
         baseUrl: request.llmBaseUrl,
         provider: request.llmProvider,
         apiKey: request.llmApiKey,
@@ -182,7 +234,7 @@ export class TranslationService {
         return this.llm.chatStream(chatOpts, (delta) => options.onDelta?.(delta, 'draft'));
       }
       return this.llm.chat(chatOpts);
-    });
+    }, options?.signal);
 
     let finalTranslation = draftTranslation.trim();
 
@@ -211,7 +263,7 @@ export class TranslationService {
           return this.llm.chatStream(polishOpts, (delta) => options.onDelta?.(delta, 'polish'));
         }
         return this.llm.chat(polishOpts);
-      });
+      }, options?.signal);
 
       if (polished.trim()) {
         finalTranslation = polished.trim();
@@ -234,6 +286,116 @@ export class TranslationService {
       polishPass,
       model,
       cached: false,
+      durationMs: Date.now() - started
+    };
+  }
+
+  /**
+   * Fast live-webpage batch translation: skips glossary extraction and polishPass,
+   * serves cached blocks at 0 ms, and streams remaining blocks incrementally via NDJSON SSE.
+   */
+  async translateBatchStream(
+    request: TranslateBatchRequest,
+    callbacks: {
+      onBlock: (block: { id: string; translation: string; cached: boolean }) => void;
+      signal?: AbortSignal;
+    }
+  ): Promise<{
+    totalBlocks: number;
+    translatedCount: number;
+    cachedCount: number;
+    tone: TranslationTone;
+    model: string;
+    durationMs: number;
+  }> {
+    const started = Date.now();
+    const model = request.model?.trim() || this.config.defaultModel;
+    const tone = resolveTranslationTone(request.tone, request.style);
+    const cleanBlocks = (request.blocks ?? [])
+      .map((b) => ({ id: String(b.id).trim(), text: String(b.text ?? '').trim() }))
+      .filter((b) => b.id && b.text);
+
+    let cachedCount = 0;
+    let translatedCount = 0;
+    const uncached: Array<{ id: string; text: string; cacheKey: string; chunkHash: string }> = [];
+
+    for (const block of cleanBlocks) {
+      const chunkHash = hashText(block.text);
+      const cacheKey = buildCacheKey({
+        kind: 'block',
+        model,
+        tone,
+        polishPass: false,
+        chunkHash,
+        glossaryVersion: 0
+      });
+      const cached = this.cache.get(cacheKey);
+      if (cached) {
+        cachedCount++;
+        translatedCount++;
+        callbacks.onBlock({ id: block.id, translation: cached.translation, cached: true });
+      } else {
+        uncached.push({ ...block, cacheKey, chunkHash });
+      }
+    }
+
+    if (uncached.length > 0) {
+      const uncachedById = new Map(uncached.map((b) => [b.id, b]));
+      const messages = buildLiveBatchMessages({
+        blocks: uncached.map((b) => ({ id: b.id, text: b.text })),
+        tone
+      });
+
+      const parser = new BatchLineStreamParser();
+      const emitParsed = (items: Array<{ id: string; translation: string }>) => {
+        for (const item of items) {
+          const meta = uncachedById.get(item.id);
+          if (!meta) continue;
+          translatedCount++;
+          this.cache.set(meta.cacheKey, {
+            translation: item.translation,
+            model,
+            tone,
+            polishPass: false,
+            glossaryVersion: 0,
+            chunkHash: meta.chunkHash,
+            createdAt: Date.now()
+          });
+          callbacks.onBlock({ id: item.id, translation: item.translation, cached: false });
+        }
+      };
+
+      await this.limiter.run(
+        () =>
+          this.llm.chatStream(
+            {
+              model,
+              messages,
+              numCtx: this.config.numCtx,
+              maxPredictTokens: Math.min(this.config.maxPredictTokens, 3600),
+              temperature: this.config.temperature,
+              minimalThinking: true,
+              baseUrl: request.llmBaseUrl,
+              provider: request.llmProvider,
+              apiKey: request.llmApiKey,
+              signal: callbacks.signal
+            },
+            (delta) => {
+              emitParsed(parser.push(delta));
+            }
+          ),
+        callbacks.signal
+      );
+
+      emitParsed(parser.flush());
+    }
+
+    return {
+      totalBlocks: cleanBlocks.length,
+      translatedCount,
+      cachedCount,
+      tone,
+      model,
       durationMs: Date.now() - started
     };
   }

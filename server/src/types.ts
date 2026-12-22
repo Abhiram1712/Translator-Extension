@@ -98,6 +98,22 @@ export interface TranslateDocumentRequest {
   llmApiKey?: string;
 }
 
+export interface BatchBlockInput {
+  id: string;
+  text: string;
+}
+
+export interface TranslateBatchRequest {
+  blocks: BatchBlockInput[];
+  tone?: TranslationTone;
+  /** @deprecated Legacy alias mapped to tone if tone is omitted */
+  style?: 'natural' | 'literal' | 'technical' | 'formal' | 'faithful';
+  model?: string;
+  llmBaseUrl?: string;
+  llmProvider?: LLMProviderType;
+  llmApiKey?: string;
+}
+
 export interface GlossaryUpdateRequest {
   jobId: string;
   term?: string;
@@ -118,6 +134,7 @@ export interface LLMChatOptions {
   numCtx: number;
   maxPredictTokens: number;
   temperature: number;
+  minimalThinking?: boolean;
   baseUrl?: string;
   provider?: LLMProviderType;
   apiKey?: string;

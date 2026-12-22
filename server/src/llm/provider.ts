@@ -7,6 +7,10 @@ import {
   withExponentialBackoff
 } from './retry.js';
 
+export function isGeminiBaseUrl(baseUrl: string): boolean {
+  return baseUrl.toLowerCase().includes('generativelanguage.googleapis.com');
+}
+
 /**
  * Resolves the OpenAI-compatible resource URL cleanly across:
  * - Google AI Studio Gemini OpenAI endpoint (`.../v1beta/openai` -> `.../v1beta/openai/chat/completions`)
@@ -21,15 +25,47 @@ export function buildOpenAIEndpoint(
   if (clean.endsWith('/chat/completions')) {
     return resource === 'chat/completions'
       ? clean
-      : clean.replace(/\/chat\/completions$/, '/models');
+      : `${clean.slice(0, -'/chat/completions'.length)}/models`;
   }
   if (clean.endsWith('/models')) {
-    return resource === 'models' ? clean : clean.replace(/\/models$/, '/chat/completions');
+    return resource === 'models'
+      ? clean
+      : `${clean.slice(0, -'/models'.length)}/chat/completions`;
   }
   if (/\/(v1|openai)$/i.test(clean)) {
     return `${clean}/${resource}`;
   }
   return `${clean}/v1/${resource}`;
+}
+
+/**
+ * Converts an AI Studio base URL (e.g. https://generativelanguage.googleapis.com/v1beta/openai)
+ * into the native Gemini REST streamGenerateContent SSE endpoint.
+ */
+export function buildGeminiRestStreamUrl(baseUrl: string, model: string): string {
+  const clean = baseUrl
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/openai$/i, '');
+  const versionBase = /\/v1(alpha|beta)?$/i.test(clean) ? clean : `${clean}/v1beta`;
+  const cleanModel = model.replace(/^models\//, '');
+  return `${versionBase}/models/${encodeURIComponent(cleanModel)}:streamGenerateContent?alt=sse`;
+}
+
+/**
+ * Selects minimal/zero thinking configuration per Gemini model generation
+ * without mixing mutually exclusive fields.
+ */
+export function buildGeminiThinkingConfig(
+  model: string
+): { thinkingLevel: 'minimal' } | { thinkingBudget: 0 } | undefined {
+  if (/gemini-(3|4)/i.test(model)) {
+    return { thinkingLevel: 'minimal' };
+  }
+  if (/gemini-2\.5/i.test(model)) {
+    return { thinkingBudget: 0 };
+  }
+  return undefined;
 }
 
 function buildAuthHeaders(apiKey?: string): Record<string, string> {
@@ -39,6 +75,16 @@ function buildAuthHeaders(apiKey?: string): Record<string, string> {
     headers.Authorization = `Bearer ${token}`;
   }
   return headers;
+}
+
+function parseRetryAfterMs(res: Response): number | undefined {
+  const header = res.headers.get('retry-after');
+  if (!header) return undefined;
+  const seconds = Number.parseFloat(header);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.min(seconds * 1000, 30000);
+  }
+  return undefined;
 }
 
 function combineSignals(parentSignal: AbortSignal | undefined, timeoutMs: number): {
@@ -104,7 +150,6 @@ export class LocalLLMClient implements LLMClient {
   }
 
   async chatStream(options: LLMChatOptions, onDelta: (delta: string) => void): Promise<string> {
-    // Only retry if streaming fails before emitting tokens; once tokens flow, avoid duplicating text.
     let emittedAny = false;
     return withExponentialBackoff(
       async () => {
@@ -125,7 +170,6 @@ export class LocalLLMClient implements LLMClient {
 
   private async executeChatOnce(options: LLMChatOptions): Promise<string> {
     const { baseUrl, provider, apiKey } = this.resolveTarget(options);
-    // Strict 8192 context cap for local 6 GB VRAM safety
     const enforcedNumCtx = Math.min(options.numCtx || this.config.numCtx, 8192);
     const { signal, cleanup, didTimeout } = combineSignals(
       options.signal,
@@ -145,6 +189,9 @@ export class LocalLLMClient implements LLMClient {
               messages: options.messages,
               temperature: options.temperature,
               max_tokens: options.maxPredictTokens,
+              ...(options.minimalThinking && isGeminiBaseUrl(baseUrl)
+                ? { reasoning_effort: 'minimal' }
+                : {}),
               stream: false
             }
           : {
@@ -169,7 +216,7 @@ export class LocalLLMClient implements LLMClient {
         const bodyText = await res.text().catch(() => '');
         const msg = `LLM HTTP ${res.status}: ${bodyText || res.statusText}`;
         if (isTransientHttpStatus(res.status)) {
-          throw new TransientLLMError(msg, res.status);
+          throw new TransientLLMError(msg, res.status, undefined, parseRetryAfterMs(res));
         }
         throw new PermanentLLMError(msg, res.status);
       }
@@ -227,35 +274,69 @@ export class LocalLLMClient implements LLMClient {
       this.config.requestTimeoutMs
     );
 
-    try {
-      const endpoint =
-        provider === 'openai'
-          ? buildOpenAIEndpoint(baseUrl, 'chat/completions')
-          : `${baseUrl}/api/chat`;
+    const useGeminiRestStream = provider === 'openai' && isGeminiBaseUrl(baseUrl);
 
-      const payload =
-        provider === 'openai'
-          ? {
-              model: options.model,
-              messages: options.messages,
-              temperature: options.temperature,
-              max_tokens: options.maxPredictTokens,
-              stream: true
-            }
-          : {
-              model: options.model,
-              messages: options.messages,
-              stream: true,
-              options: {
-                num_ctx: enforcedNumCtx,
-                num_predict: options.maxPredictTokens,
-                temperature: options.temperature
-              }
-            };
+    try {
+      let endpoint: string;
+      let headers: Record<string, string>;
+      let payload: unknown;
+
+      if (useGeminiRestStream) {
+        endpoint = buildGeminiRestStreamUrl(baseUrl, options.model);
+        headers = { 'Content-Type': 'application/json' };
+        if (apiKey) {
+          headers['x-goog-api-key'] = apiKey;
+        }
+        const systemText = options.messages
+          .filter((m) => m.role === 'system')
+          .map((m) => m.content)
+          .join('\n\n');
+        const contents = options.messages
+          .filter((m) => m.role !== 'system')
+          .map((m) => ({
+            role: m.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: m.content }]
+          }));
+        const thinkingConfig =
+          options.minimalThinking !== false ? buildGeminiThinkingConfig(options.model) : undefined;
+
+        payload = {
+          ...(systemText ? { systemInstruction: { parts: [{ text: systemText }] } } : {}),
+          contents,
+          generationConfig: {
+            temperature: options.temperature,
+            maxOutputTokens: options.maxPredictTokens,
+            ...(thinkingConfig ? { thinkingConfig } : {})
+          }
+        };
+      } else if (provider === 'openai') {
+        endpoint = buildOpenAIEndpoint(baseUrl, 'chat/completions');
+        headers = buildAuthHeaders(apiKey);
+        payload = {
+          model: options.model,
+          messages: options.messages,
+          temperature: options.temperature,
+          max_tokens: options.maxPredictTokens,
+          stream: true
+        };
+      } else {
+        endpoint = `${baseUrl}/api/chat`;
+        headers = buildAuthHeaders(apiKey);
+        payload = {
+          model: options.model,
+          messages: options.messages,
+          stream: true,
+          options: {
+            num_ctx: enforcedNumCtx,
+            num_predict: options.maxPredictTokens,
+            temperature: options.temperature
+          }
+        };
+      }
 
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: buildAuthHeaders(apiKey),
+        headers,
         body: JSON.stringify(payload),
         signal
       });
@@ -264,7 +345,7 @@ export class LocalLLMClient implements LLMClient {
         const bodyText = await res.text().catch(() => '');
         const msg = `LLM HTTP ${res.status}: ${bodyText || res.statusText}`;
         if (isTransientHttpStatus(res.status)) {
-          throw new TransientLLMError(msg, res.status);
+          throw new TransientLLMError(msg, res.status, undefined, parseRetryAfterMs(res));
         }
         throw new PermanentLLMError(msg, res.status);
       }
@@ -290,7 +371,33 @@ export class LocalLLMClient implements LLMClient {
           const line = rawLine.trim();
           if (!line) continue;
 
-          if (provider === 'openai') {
+          if (useGeminiRestStream) {
+            if (!line.startsWith('data:')) continue;
+            const jsonPart = line.slice(5).trim();
+            if (!jsonPart || jsonPart === '[DONE]') continue;
+            try {
+              const parsed = JSON.parse(jsonPart) as {
+                candidates?: Array<{
+                  content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+                }>;
+                error?: { message?: string };
+              };
+              if (parsed.error?.message) {
+                throw new PermanentLLMError(parsed.error.message);
+              }
+              const parts = parsed.candidates?.[0]?.content?.parts ?? [];
+              for (const part of parts) {
+                if (part.thought) continue;
+                const delta = part.text ?? '';
+                if (delta) {
+                  fullText += delta;
+                  onDelta(delta);
+                }
+              }
+            } catch (parseErr) {
+              if (parseErr instanceof PermanentLLMError) throw parseErr;
+            }
+          } else if (provider === 'openai') {
             if (!line.startsWith('data:')) continue;
             const jsonPart = line.slice(5).trim();
             if (jsonPart === '[DONE]') continue;
@@ -404,7 +511,7 @@ export class LocalLLMClient implements LLMClient {
         models?: Array<{ name?: string }>;
         data?: Array<{ id?: string }>;
       };
-      const isGemini = baseUrl.includes('generativelanguage.googleapis.com');
+      const isGemini = isGeminiBaseUrl(baseUrl);
       const models =
         provider === 'openai'
           ? (data.data ?? [])

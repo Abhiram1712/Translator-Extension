@@ -22,6 +22,7 @@ import {
   type OverlayState,
   type SelectionAnchor
 } from './FloatingOverlay';
+import { LivePageTranslator, type LiveTranslationStatus } from './livePageTranslator';
 
 const CJK_REGEX = /[\u3400-\u4DBF\u4E00-\u9FFF]/;
 
@@ -32,6 +33,15 @@ const ContentApp: React.FC = () => {
   const [pill, setPill] = useState<SelectionAnchor | null>(null);
   const [pageTranslated, setPageTranslated] = useState(false);
   const [pageMode, setPageMode] = useState<PageRenderMode>('original');
+  const [liveStatus, setLiveStatus] = useState<LiveTranslationStatus>({
+    active: false,
+    running: false,
+    offline: false,
+    completedBlocks: 0,
+    totalBlocks: 0,
+    mode: 'english',
+    dismissed: false
+  });
   const [overlay, setOverlay] = useState<OverlayState>({
     visible: false,
     sourceText: '',
@@ -43,6 +53,7 @@ const ContentApp: React.FC = () => {
   });
 
   const activePortRef = useRef<chrome.runtime.Port | null>(null);
+  const liveTranslatorRef = useRef<LivePageTranslator | null>(null);
   const settingsLoadedRef = useRef(false);
 
   const syncSettings = useCallback(async () => {
@@ -53,11 +64,20 @@ const ContentApp: React.FC = () => {
     if (!settingsLoadedRef.current) {
       settingsLoadedRef.current = true;
       setOverlay((prev) => ({ ...prev, tone: s.tone }));
+
+      const translator = new LivePageTranslator(s, (nextStatus) => {
+        setLiveStatus(nextStatus);
+      });
+      liveTranslatorRef.current = translator;
+      void translator.startIfEligible(false);
     }
   }, []);
 
   useEffect(() => {
     void syncSettings();
+    return () => {
+      liveTranslatorRef.current?.stopAndRestore();
+    };
   }, [syncSettings]);
 
   const startStreamingTranslation = useCallback(
@@ -240,6 +260,12 @@ const ContentApp: React.FC = () => {
         return false;
       }
 
+      if (message.type === 'TRIGGER_AUTO_TRANSLATE') {
+        void liveTranslatorRef.current?.startIfEligible(true);
+        sendResponse({ ok: true });
+        return false;
+      }
+
       if (message.type === 'OPEN_OVERLAY_WITH_TEXT') {
         startStreamingTranslation(message.text);
         sendResponse({ ok: true });
@@ -251,6 +277,7 @@ const ContentApp: React.FC = () => {
         setShowFloatingPill(message.settings.showFloatingPill);
         setPolishPass(message.settings.polishPass);
         setOverlay((prev) => ({ ...prev, tone: message.settings.tone }));
+        void liveTranslatorRef.current?.handleSettingsUpdate(message.settings);
         sendResponse({ ok: true });
         return false;
       }
@@ -276,6 +303,7 @@ const ContentApp: React.FC = () => {
       overlay={overlay}
       pageTranslated={pageTranslated}
       pageMode={pageMode}
+      liveStatus={liveStatus}
       onTranslatePill={() => {
         if (pill?.text) {
           startStreamingTranslation(pill.text);
@@ -301,6 +329,9 @@ const ContentApp: React.FC = () => {
         setPageMode('original');
         setPageTranslated(false);
       }}
+      onToggleLiveOriginal={() => liveTranslatorRef.current?.toggleOriginalMode()}
+      onRetryLiveOffline={() => liveTranslatorRef.current?.retryOffline()}
+      onDismissLivePill={() => liveTranslatorRef.current?.dismissPill()}
     />
   );
 };

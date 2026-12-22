@@ -33,6 +33,7 @@ export interface ServerConfig {
   minChunkTokens: number;
   maxChunkTokens: number;
   llmConcurrency: number;
+  rateLimitCooldownMs: number;
   requestTimeoutMs: number;
   maxRetries: number;
   cacheFilePath: string;
@@ -44,8 +45,13 @@ export function loadConfig(): ServerConfig {
   const providerRaw = (process.env.LLM_PROVIDER ?? 'ollama').toLowerCase().trim();
   const llmProvider: LLMProviderType = providerRaw === 'openai' ? 'openai' : 'ollama';
 
-  const defaultModel =
-    (process.env.LLM_MODEL || process.env.DEFAULT_MODEL || 'qwen2.5:7b-instruct-q4_K_M').trim();
+  const fallbackModel =
+    llmProvider === 'ollama' ? 'qwen2.5:7b-instruct-q4_K_M' : 'gemini-3.5-flash-lite';
+  const defaultModel = (
+    process.env.LLM_MODEL ||
+    process.env.DEFAULT_MODEL ||
+    fallbackModel
+  ).trim();
 
   return {
     host: process.env.HOST ?? '0.0.0.0',
@@ -61,6 +67,7 @@ export function loadConfig(): ServerConfig {
     minChunkTokens: parseIntEnv('MIN_CHUNK_TOKENS', 1500, 500, 2000),
     maxChunkTokens: parseIntEnv('MAX_CHUNK_TOKENS', 2200, 1200, 2600),
     llmConcurrency: parseIntEnv('LLM_CONCURRENCY', 1, 1, 4),
+    rateLimitCooldownMs: parseIntEnv('RATE_LIMIT_COOLDOWN_MS', 250, 0, 5000),
     requestTimeoutMs: parseIntEnv('REQUEST_TIMEOUT_MS', 120000, 5000, 600000),
     maxRetries: parseIntEnv('MAX_RETRIES', 2, 0, 5),
     cacheFilePath: path.resolve(process.cwd(), process.env.CACHE_FILE_PATH ?? './data/translation-cache.json'),

@@ -40,6 +40,18 @@ class MockLLMClient implements LLMClient {
   async chatStream(options: LLMChatOptions, onDelta: (delta: string) => void): Promise<string> {
     this.calls.push(options);
     const userMsg = options.messages.at(-1)?.content ?? '';
+
+    if (userMsg.includes('Translate and rewrite these blocks as NDJSON lines:')) {
+      const lines = [
+        '{"id":"q0","text":"First streamed paragraph."}\n',
+        '{"id":"q1","text":"Second streamed paragraph."}\n'
+      ];
+      for (const line of lines) {
+        onDelta(line);
+      }
+      return lines.join('');
+    }
+
     const chunks = userMsg.startsWith('Polish this English draft:')
       ? ['Polished ', 'hello ', 'world.']
       : ['Hello ', 'world ', 'from Qwen.'];
@@ -263,6 +275,45 @@ test('API end-to-end: health, SSE text translation, document continuity + glossa
     const polishedBlocks = polishStatus.translatedBlocks as Array<{ id: string; translation: string }>;
     assert.equal(polishedBlocks[0].translation, 'System Overview (Polished)');
     assert.equal(polishedBlocks[1].translation, 'Qwen runs smoothly inside 6 GB of VRAM.');
+
+    // 8. Fast live-page SSE batch streaming (/api/translate/batch) + per-block caching
+    mockLlm.calls = [];
+    const batchRes = await app.inject({
+      method: 'POST',
+      url: '/api/translate/batch',
+      payload: {
+        tone: 'natural',
+        blocks: [
+          { id: 'q0', text: '第一段中文内容测试。' },
+          { id: 'q1', text: '第二段中文内容测试。' }
+        ]
+      }
+    });
+    assert.equal(batchRes.statusCode, 200);
+    assert.ok(batchRes.headers['content-type']?.includes('text/event-stream'));
+    assert.ok(batchRes.body.includes('event: block'));
+    assert.ok(batchRes.body.includes('First streamed paragraph.'));
+    assert.ok(batchRes.body.includes('Second streamed paragraph.'));
+    assert.equal(mockLlm.calls.length, 1);
+    assert.equal(mockLlm.calls[0].minimalThinking, true);
+    assert.ok(!mockLlm.calls[0].messages[0].content.includes('GLOSSARY_JSON'));
+
+    // Re-running the exact same batch hits block cache at 0 ms with 0 new LLM calls
+    mockLlm.calls = [];
+    const batchCachedRes = await app.inject({
+      method: 'POST',
+      url: '/api/translate/batch',
+      payload: {
+        tone: 'natural',
+        blocks: [
+          { id: 'q0', text: '第一段中文内容测试。' },
+          { id: 'q1', text: '第二段中文内容测试。' }
+        ]
+      }
+    });
+    assert.equal(batchCachedRes.statusCode, 200);
+    assert.equal(mockLlm.calls.length, 0);
+    assert.ok(batchCachedRes.body.includes('"cachedCount":2'));
   } finally {
     await app.close();
     await cache.flush();

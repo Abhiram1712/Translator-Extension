@@ -3,6 +3,7 @@ export type LLMProviderSetting = 'server' | LLMProviderType;
 export type TranslationTone = 'natural' | 'formal' | 'technical' | 'faithful';
 export type PageDisplayMode = 'in-place' | 'bilingual' | 'side-panel';
 export type ThemeMode = 'auto' | 'dark' | 'light';
+export type SiteRule = 'always' | 'never';
 
 export type GlossaryMap = Record<string, string>;
 
@@ -18,6 +19,8 @@ export interface ExtensionSettings {
   pageDisplayMode: PageDisplayMode;
   theme: ThemeMode;
   showFloatingPill: boolean;
+  autoTranslatePages: boolean;
+  siteRules: Record<string, SiteRule>;
   activeJobId: string;
 }
 
@@ -33,6 +36,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   pageDisplayMode: 'in-place',
   theme: 'auto',
   showFloatingPill: true,
+  autoTranslatePages: true,
+  siteRules: {},
   activeJobId: 'default'
 };
 
@@ -130,6 +135,7 @@ export type ExtensionMessage =
   | { type: 'APPLY_PAGE_TRANSLATION'; blocks: TranslatedBlock[]; mode: PageRenderMode }
   | { type: 'SET_PAGE_MODE'; mode: PageRenderMode }
   | { type: 'RESTORE_PAGE' }
+  | { type: 'TRIGGER_AUTO_TRANSLATE' }
   | { type: 'OPEN_OVERLAY_WITH_TEXT'; text: string }
   | { type: 'TRANSLATE_PAGE_FROM_CONTENT' }
   | { type: 'SETTINGS_UPDATED'; settings: ExtensionSettings }

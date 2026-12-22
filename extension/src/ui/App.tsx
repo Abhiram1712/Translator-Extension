@@ -225,7 +225,11 @@ export const App: React.FC<AppProps> = ({ surface }) => {
 
         <main className="flex-1 flex flex-col">
           {activeTab === 'page' && (
-            <PagePanel settings={settings} onJobActivated={handleJobActivated} />
+            <PagePanel
+              settings={settings}
+              onJobActivated={handleJobActivated}
+              onUpdateSettings={handleSaveSettings}
+            />
           )}
           {activeTab === 'text' && (
             <QuickTranslatePanel settings={settings} onUpdateSettings={handleSaveSettings} />

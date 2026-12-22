@@ -1,6 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import type { ServerConfig } from '../config.js';
-import type { TranslateDocumentRequest, TranslateTextRequest } from '../types.js';
+import type {
+  TranslateBatchRequest,
+  TranslateDocumentRequest,
+  TranslateTextRequest
+} from '../types.js';
 import type { TranslationService } from '../pipeline/translator.js';
 
 function sendSseEvent(
@@ -94,6 +98,57 @@ export function registerTranslateRoutes(
     } catch (err) {
       if (!reply.raw.writableEnded) {
         const message = err instanceof Error ? err.message : 'Translation stream failed';
+        sendSseEvent(reply.raw, 'error', { error: message });
+        reply.raw.end();
+      }
+    }
+  });
+
+  /**
+   * POST /api/translate/batch
+   * Fast SSE-streamed batch translation for live webpage auto-translation.
+   * Emits `event: block` as soon as each paragraph completes.
+   */
+  app.post<{ Body: TranslateBatchRequest }>('/api/translate/batch', async (request, reply) => {
+    const body = request.body ?? ({} as TranslateBatchRequest);
+    if (!Array.isArray(body.blocks) || body.blocks.length === 0) {
+      return reply.code(400).send({ error: 'Field "blocks" must be a non-empty array.' });
+    }
+
+    reply.hijack();
+    const origin = request.headers.origin ?? '*';
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+      'Access-Control-Allow-Origin': deps.config.corsOrigin === '*' ? '*' : origin,
+      'Access-Control-Allow-Private-Network': 'true'
+    });
+
+    const ac = new AbortController();
+    reply.raw.on('close', () => {
+      if (!reply.raw.writableEnded) {
+        ac.abort(new DOMException('Client disconnected', 'AbortError'));
+      }
+    });
+
+    try {
+      const summary = await deps.translator.translateBatchStream(body, {
+        signal: ac.signal,
+        onBlock: (block) => {
+          if (reply.raw.writableEnded) return;
+          sendSseEvent(reply.raw, 'block', block);
+        }
+      });
+
+      if (!reply.raw.writableEnded) {
+        sendSseEvent(reply.raw, 'done', summary);
+        reply.raw.end();
+      }
+    } catch (err) {
+      if (!reply.raw.writableEnded) {
+        const message = err instanceof Error ? err.message : 'Batch translation failed';
         sendSseEvent(reply.raw, 'error', { error: message });
         reply.raw.end();
       }

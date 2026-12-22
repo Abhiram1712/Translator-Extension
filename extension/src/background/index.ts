@@ -1,5 +1,5 @@
 import { getExtensionApi, hasSidePanelSupport, openSidePanelOrTab } from '../shared/browser';
-import { checkServerHealth, streamTranslateText } from '../shared/api';
+import { checkServerHealth, streamTranslateBatch, streamTranslateText } from '../shared/api';
 import { loadSettings } from '../shared/storage';
 import type { ExtensionMessage, TranslationTone } from '../shared/types';
 
@@ -55,8 +55,69 @@ if (api.contextMenus?.onClicked) {
   });
 }
 
-// Relay streaming text translation for content scripts (prevents HTTPS -> HTTP Mixed Content blocks)
+// Relay streaming text & batch translation for content scripts (prevents HTTPS -> HTTP Mixed Content blocks)
 api.runtime.onConnect.addListener((port) => {
+  if (port.name === 'qwen-stream-batch') {
+    let ac: AbortController | null = null;
+    let disconnected = false;
+
+    port.onDisconnect.addListener(() => {
+      disconnected = true;
+      ac?.abort();
+    });
+
+    port.onMessage.addListener(
+      async (msg: {
+        type: string;
+        blocks?: Array<{ id: string; text: string }>;
+        tone?: TranslationTone;
+      }) => {
+        if (msg.type !== 'START_BATCH' || !Array.isArray(msg.blocks) || msg.blocks.length === 0) {
+          return;
+        }
+        ac?.abort();
+        ac = new AbortController();
+
+        try {
+          const settings = await loadSettings();
+          await streamTranslateBatch(
+            settings,
+            {
+              blocks: msg.blocks,
+              tone: msg.tone ?? settings.tone
+            },
+            {
+              onBlock: (block) => {
+                if (!disconnected) {
+                  port.postMessage({ type: 'BLOCK', block });
+                }
+              },
+              onDone: (summary) => {
+                if (!disconnected) {
+                  port.postMessage({ type: 'DONE', summary });
+                }
+              },
+              onError: (error) => {
+                if (!disconnected) {
+                  port.postMessage({ type: 'ERROR', error });
+                }
+              }
+            },
+            ac.signal
+          );
+        } catch (err) {
+          if (!disconnected && !(err instanceof DOMException && err.name === 'AbortError')) {
+            port.postMessage({
+              type: 'ERROR',
+              error: err instanceof Error ? err.message : 'Failed to reach local backend'
+            });
+          }
+        }
+      }
+    );
+    return;
+  }
+
   if (port.name !== 'qwen-stream-text') return;
 
   let ac: AbortController | null = null;

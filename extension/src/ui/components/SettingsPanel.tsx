@@ -317,6 +317,59 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave }
         </label>
 
         <label className="flex items-center justify-between gap-3 py-1 text-xs cursor-pointer">
+          <div className="flex flex-col">
+            <span className="font-semibold">Auto-translate Chinese pages</span>
+            <span className="text-[11px] text-muted">
+              Automatically detect Chinese pages on load and stream visible text first
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            checked={draft.autoTranslatePages}
+            onChange={(e) => setDraft({ ...draft, autoTranslatePages: e.target.checked })}
+            className="w-5 h-5 accent-sky-500 shrink-0"
+          />
+        </label>
+
+        {Object.keys(draft.siteRules).length > 0 && (
+          <div className="flex flex-col gap-1.5 pt-1 border-t border-slate-500/15">
+            <span className="text-xs font-semibold">Site Rules (Allowlist / Blocklist)</span>
+            <div className="flex flex-col gap-1 max-h-[120px] overflow-y-auto">
+              {Object.entries(draft.siteRules).map(([host, rule]) => (
+                <div
+                  key={host}
+                  className="glass-input rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="font-mono truncate">{host}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        rule === 'always'
+                          ? 'bg-emerald-500/20 text-emerald-500'
+                          : 'bg-rose-500/20 text-rose-500'
+                      }`}
+                    >
+                      {rule}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = { ...draft.siteRules };
+                        delete next[host];
+                        setDraft({ ...draft, siteRules: next });
+                      }}
+                      className="text-[11px] text-muted hover:text-rose-500 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <label className="flex items-center justify-between gap-3 py-1 text-xs cursor-pointer">
           <span className="font-semibold">Show floating "译 Translate" pill on Chinese selection</span>
           <input
             type="checkbox"

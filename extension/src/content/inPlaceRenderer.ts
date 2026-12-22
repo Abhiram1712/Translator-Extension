@@ -34,11 +34,34 @@ function ensureInPlaceStyles() {
         border-left-color: #60a5fa;
       }
     }
-    [data-qwen-translated="true"] {
-      transition: opacity 160ms ease;
+    [data-translated="true"] {
+      transition: opacity 150ms ease;
     }
   `;
   document.head.appendChild(style);
+}
+
+function renderSingleElement(el: HTMLElement, snap: StoredBlockSnapshot, mode: PageRenderMode): void {
+  if (!snap.translation.trim()) return;
+
+  if (mode === 'original') {
+    el.innerHTML = snap.originalHtml;
+    el.removeAttribute('data-qwen-translated');
+    el.setAttribute('data-translated', 'original');
+  } else if (mode === 'english') {
+    el.textContent = snap.translation;
+    el.setAttribute('data-qwen-translated', 'english');
+    el.setAttribute('data-translated', 'true');
+  } else {
+    el.innerHTML = snap.originalHtml;
+    const transEl = document.createElement('span');
+    transEl.className = 'qwen-bilingual-trans';
+    transEl.setAttribute('data-translated', 'true');
+    transEl.textContent = snap.translation;
+    el.appendChild(transEl);
+    el.setAttribute('data-qwen-translated', 'bilingual');
+    el.setAttribute('data-translated', 'true');
+  }
 }
 
 export function applyTranslatedBlocks(
@@ -46,24 +69,29 @@ export function applyTranslatedBlocks(
   mode: PageRenderMode = 'english'
 ): PageRenderMode {
   ensureInPlaceStyles();
+  currentMode = mode;
 
   for (const block of blocks) {
     const el = document.querySelector(`[${BLOCK_ATTR}="${CSS.escape(block.id)}"]`);
     if (!el || !(el instanceof HTMLElement)) continue;
 
-    if (!snapshots.has(block.id)) {
-      snapshots.set(block.id, {
+    let snap = snapshots.get(block.id);
+    if (!snap) {
+      snap = {
         originalHtml: el.innerHTML,
         originalText: el.textContent ?? block.original,
         translation: block.translation
-      });
+      };
+      snapshots.set(block.id, snap);
     } else {
-      const existing = snapshots.get(block.id)!;
-      existing.translation = block.translation;
+      snap.translation = block.translation;
     }
+
+    el.removeAttribute('data-qwen-translating');
+    renderSingleElement(el, snap, mode);
   }
 
-  return setPageRenderMode(mode);
+  return currentMode;
 }
 
 export function setPageRenderMode(mode: PageRenderMode): PageRenderMode {
@@ -73,23 +101,7 @@ export function setPageRenderMode(mode: PageRenderMode): PageRenderMode {
   for (const [id, snap] of snapshots.entries()) {
     const el = document.querySelector(`[${BLOCK_ATTR}="${CSS.escape(id)}"]`);
     if (!el || !(el instanceof HTMLElement)) continue;
-
-    if (!snap.translation.trim()) continue;
-
-    if (mode === 'original') {
-      el.innerHTML = snap.originalHtml;
-      el.removeAttribute('data-qwen-translated');
-    } else if (mode === 'english') {
-      el.textContent = snap.translation;
-      el.setAttribute('data-qwen-translated', 'english');
-    } else {
-      el.innerHTML = snap.originalHtml;
-      const transEl = document.createElement('span');
-      transEl.className = 'qwen-bilingual-trans';
-      transEl.textContent = snap.translation;
-      el.appendChild(transEl);
-      el.setAttribute('data-qwen-translated', 'bilingual');
-    }
+    renderSingleElement(el, snap, mode);
   }
 
   return currentMode;
@@ -97,6 +109,19 @@ export function setPageRenderMode(mode: PageRenderMode): PageRenderMode {
 
 export function restoreOriginalPage(): void {
   setPageRenderMode('original');
+}
+
+export function resetAllTranslatedMarkers(): void {
+  restoreOriginalPage();
+  snapshots.clear();
+  document
+    .querySelectorAll(`[${BLOCK_ATTR}], [data-translated], [data-qwen-translating]`)
+    .forEach((el) => {
+      el.removeAttribute(BLOCK_ATTR);
+      el.removeAttribute('data-translated');
+      el.removeAttribute('data-qwen-translated');
+      el.removeAttribute('data-qwen-translating');
+    });
 }
 
 export function hasAppliedTranslations(): boolean {

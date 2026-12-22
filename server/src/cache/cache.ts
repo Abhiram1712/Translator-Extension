@@ -19,7 +19,7 @@ export function hashText(text: string): string {
 }
 
 export function buildCacheKey(params: {
-  kind: 'text' | 'chunk';
+  kind: 'text' | 'chunk' | 'block';
   model: string;
   tone: TranslationTone;
   polishPass: boolean;

@@ -1,25 +1,42 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Globe, Layers, RefreshCw, RotateCcw, StopCircle, Columns2 } from 'lucide-react';
+import {
+  Ban,
+  CheckCircle,
+  Columns2,
+  Globe,
+  Layers,
+  RefreshCw,
+  RotateCcw,
+  StopCircle,
+  Zap
+} from 'lucide-react';
 import {
   cancelDocumentJob,
   getDocumentStatus,
   startDocumentTranslation
 } from '../../shared/api';
 import { getActiveTab, getExtensionApi, sendMessageToTab } from '../../shared/browser';
+import { getEffectiveSiteRule } from '../../shared/storage';
 import type {
   ExtensionMessage,
   ExtensionSettings,
   ExtractedPagePayload,
   PageRenderMode,
+  SiteRule,
   TranslationJob
 } from '../../shared/types';
 
 interface PagePanelProps {
   settings: ExtensionSettings;
   onJobActivated: (jobId: string) => void;
+  onUpdateSettings: (patch: Partial<ExtensionSettings>) => Promise<void>;
 }
 
-export const PagePanel: React.FC<PagePanelProps> = ({ settings, onJobActivated }) => {
+export const PagePanel: React.FC<PagePanelProps> = ({
+  settings,
+  onJobActivated,
+  onUpdateSettings
+}) => {
   const [pageInfo, setPageInfo] = useState<ExtractedPagePayload | null>(null);
   const [job, setJob] = useState<TranslationJob | null>(null);
   const [renderMode, setRenderMode] = useState<PageRenderMode>(
@@ -28,7 +45,26 @@ export const PagePanel: React.FC<PagePanelProps> = ({ settings, onJobActivated }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeTabId, setActiveTabId] = useState<number | null>(null);
+  const [currentHost, setCurrentHost] = useState<string>('');
   const pollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    void getActiveTab()
+      .then((tab) => {
+        if (tab?.id !== undefined) setActiveTabId(tab.id);
+        if (tab?.url) {
+          try {
+            const parsed = new URL(tab.url);
+            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+              setCurrentHost(parsed.hostname.toLowerCase());
+            }
+          } catch {
+            // Ignore non-http URLs
+          }
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   const stopPolling = () => {
     if (pollTimerRef.current !== null) {
@@ -170,10 +206,86 @@ export const PagePanel: React.FC<PagePanelProps> = ({ settings, onJobActivated }
     }
   };
 
+  const siteRule = currentHost ? getEffectiveSiteRule(settings, currentHost) : null;
+
+  const handleSetSiteRule = async (nextRule: SiteRule | null) => {
+    if (!currentHost) return;
+    const nextRules = { ...settings.siteRules };
+    if (nextRule === null) {
+      delete nextRules[currentHost];
+    } else {
+      nextRules[currentHost] = nextRule;
+    }
+    await onUpdateSettings({ siteRules: nextRules });
+    if (nextRule === 'always' && activeTabId !== null) {
+      await sendMessageToTab(activeTabId, {
+        type: 'TRIGGER_AUTO_TRANSLATE'
+      } satisfies ExtensionMessage).catch(() => undefined);
+    }
+  };
+
+  const handleFastAutoTranslateNow = async () => {
+    if (activeTabId === null) return;
+    await sendMessageToTab(activeTabId, {
+      type: 'TRIGGER_AUTO_TRANSLATE'
+    } satisfies ExtensionMessage).catch(() => undefined);
+  };
+
   const isRunning = job?.status === 'queued' || job?.status === 'running';
 
   return (
     <div className="flex flex-col gap-3">
+      <div className="glass-card rounded-2xl p-3 flex flex-col gap-2.5">
+        <label className="flex items-center justify-between gap-3 text-xs cursor-pointer">
+          <div className="flex flex-col">
+            <span className="font-bold">Auto-translate Chinese pages</span>
+            <span className="text-[11px] text-muted">
+              Streams visible viewport paragraphs first via Gemini Free Tier
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.autoTranslatePages}
+            onChange={(e) => void onUpdateSettings({ autoTranslatePages: e.target.checked })}
+            className="w-5 h-5 accent-sky-500 shrink-0"
+          />
+        </label>
+
+        {currentHost && (
+          <div className="pt-2 border-t border-slate-500/15 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-muted font-mono truncate max-w-[170px]" title={currentHost}>
+              {currentHost}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleSetSiteRule(siteRule === 'always' ? null : 'always')}
+                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                  siteRule === 'always'
+                    ? 'bg-emerald-600 text-white'
+                    : 'glass-btn-secondary text-muted'
+                }`}
+              >
+                <CheckCircle className="w-3 h-3" />
+                Always translate this site
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSetSiteRule(siteRule === 'never' ? null : 'never')}
+                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                  siteRule === 'never'
+                    ? 'bg-rose-600 text-white'
+                    : 'glass-btn-secondary text-muted'
+                }`}
+              >
+                <Ban className="w-3 h-3" />
+                Never translate this site
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
       <div className="glass-card rounded-2xl p-3.5 flex flex-col gap-3">
         <div className="flex items-start justify-between gap-2">
           <div>
@@ -182,7 +294,7 @@ export const PagePanel: React.FC<PagePanelProps> = ({ settings, onJobActivated }
               Active Webpage Translator
             </h2>
             <p className="text-xs text-muted mt-0.5">
-              Extracts readable headings & paragraphs in 1.5K–2.2K token chunks with full glossary continuity.
+              Fast viewport-first rewrite or full document job with glossary continuity.
             </p>
           </div>
         </div>
@@ -190,19 +302,28 @@ export const PagePanel: React.FC<PagePanelProps> = ({ settings, onJobActivated }
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => void handleFastAutoTranslateNow()}
+            className="glass-btn-primary flex-1 min-h-[42px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Zap className="w-4 h-4" />
+            Fast Live Translate
+          </button>
+
+          <button
+            type="button"
             onClick={handleTranslatePage}
             disabled={loading && isRunning}
-            className="glass-btn-primary flex-1 min-h-[42px] px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            className="glass-btn-secondary flex-1 min-h-[42px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
           >
             {isRunning ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
-                Translating ({job?.progress ?? 0}%)
+                Full Job ({job?.progress ?? 0}%)
               </>
             ) : (
               <>
                 <Layers className="w-4 h-4" />
-                Translate Full Page
+                Full Page + Glossary
               </>
             )}
           </button>

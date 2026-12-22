@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { PageRenderMode, ThemeMode, TranslationTone } from '../shared/types';
+import type { LiveTranslationStatus } from './livePageTranslator';
 
 export interface SelectionAnchor {
   text: string;
@@ -26,12 +27,16 @@ interface FloatingOverlayProps {
   overlay: OverlayState;
   pageTranslated: boolean;
   pageMode: PageRenderMode;
+  liveStatus: LiveTranslationStatus;
   onTranslatePill: () => void;
   onDismissPill: () => void;
   onCloseOverlay: () => void;
   onChangeTone: (tone: TranslationTone) => void;
   onChangePageMode: (mode: PageRenderMode) => void;
   onRestorePage: () => void;
+  onToggleLiveOriginal: () => void;
+  onRetryLiveOffline: () => void;
+  onDismissLivePill: () => void;
 }
 
 export const SHADOW_STYLES = `
@@ -363,6 +368,88 @@ export const SHADOW_STYLES = `
     color: #fff;
   }
 
+  .qwen-status-pill {
+    position: fixed;
+    z-index: 2147483645;
+    right: 14px;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px 5px 12px;
+    border-radius: 999px;
+    background: var(--glass-bg-elevated);
+    backdrop-filter: blur(20px) saturate(165%);
+    -webkit-backdrop-filter: blur(20px) saturate(165%);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow);
+    max-width: calc(100vw - 20px);
+    font-size: 12px;
+    font-weight: 600;
+    animation: qwen-pop 160ms ease-out;
+  }
+
+  @media (max-width: 540px) {
+    .qwen-status-pill {
+      right: auto;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+  }
+
+  .qwen-status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #10b981;
+    flex-shrink: 0;
+  }
+
+  .qwen-status-dot[data-state="running"] {
+    background: #0ea5e9;
+    animation: qwen-blink 1s infinite;
+  }
+
+  .qwen-status-dot[data-state="offline"] {
+    background: #f59e0b;
+  }
+
+  .qwen-status-label {
+    color: var(--glass-text);
+    white-space: nowrap;
+  }
+
+  .qwen-status-toggle {
+    appearance: none;
+    border: 1px solid var(--glass-border);
+    background: var(--glass-chip-bg);
+    color: var(--glass-text);
+    min-height: 30px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+    white-space: nowrap;
+  }
+
+  .qwen-status-close {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--glass-muted);
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    font-size: 15px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: manipulation;
+  }
+
   @keyframes qwen-pop {
     from { opacity: 0; transform: translateY(6px) scale(0.98); }
     to { opacity: 1; transform: translateY(0) scale(1); }
@@ -380,12 +467,16 @@ export const FloatingOverlay: React.FC<FloatingOverlayProps> = ({
   overlay,
   pageTranslated,
   pageMode,
+  liveStatus,
   onTranslatePill,
   onDismissPill,
   onCloseOverlay,
   onChangeTone,
   onChangePageMode,
-  onRestorePage
+  onRestorePage,
+  onToggleLiveOriginal,
+  onRetryLiveOffline,
+  onDismissLivePill
 }) => {
   const [copied, setCopied] = useState(false);
   const [showFullSource, setShowFullSource] = useState(false);
@@ -546,6 +637,51 @@ export const FloatingOverlay: React.FC<FloatingOverlayProps> = ({
                   : 'Qwen2.5-7B'}
             </span>
           </div>
+        </div>
+      )}
+
+      {liveStatus.active && !liveStatus.dismissed && !overlay.visible && !pageTranslated && (
+        <div className="qwen-status-pill" role="status" aria-live="polite">
+          <span
+            className="qwen-status-dot"
+            data-state={
+              liveStatus.offline ? 'offline' : liveStatus.running ? 'running' : 'done'
+            }
+          />
+          <span className="qwen-status-label">
+            {liveStatus.offline
+              ? 'Backend offline'
+              : liveStatus.running
+                ? `Rewriting page… ${liveStatus.completedBlocks}/${liveStatus.totalBlocks}`
+                : liveStatus.mode === 'original'
+                  ? 'Original Chinese'
+                  : `Translated ${liveStatus.completedBlocks}/${liveStatus.totalBlocks}`}
+          </span>
+          {liveStatus.offline ? (
+            <button
+              type="button"
+              className="qwen-status-toggle"
+              onClick={onRetryLiveOffline}
+            >
+              Retry
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="qwen-status-toggle"
+              onClick={onToggleLiveOriginal}
+            >
+              {liveStatus.mode === 'original' ? 'Show English' : 'Show Original'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="qwen-status-close"
+            onClick={onDismissLivePill}
+            aria-label="Dismiss status pill"
+          >
+            ×
+          </button>
         </div>
       )}
 

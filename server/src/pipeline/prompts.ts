@@ -1,4 +1,5 @@
 import type {
+  BatchBlockInput,
   ChatMessage,
   DocumentBlockInput,
   GlossaryMap,
@@ -294,4 +295,138 @@ export function parseTranslatedBlocks(
 
 export function stripBlockMarkers(translation: string): string {
   return translation.replace(/^@@[a-zA-Z0-9_-]+@@\s*\n?/gm, '').trim();
+}
+
+/**
+ * Compact, low-overhead prompt for live webpage auto-translation batches.
+ * Skips glossary extraction and polish passes for Google-Translate-like latency on Gemini Flash-Lite.
+ */
+export function buildLiveBatchMessages(params: {
+  blocks: BatchBlockInput[];
+  tone?: TranslationTone;
+}): ChatMessage[] {
+  const tone = resolveTranslationTone(params.tone);
+  const inputJson = JSON.stringify(
+    params.blocks.map((b) => ({ id: b.id, text: b.text }))
+  );
+
+  const system = [
+    'You are a fast Chinese-to-English webpage rewriter.',
+    TONE_INSTRUCTIONS[tone],
+    'Rules:',
+    '- Preserve 100% of facts, numbers, names, and intent.',
+    '- Rewrite stiff or run-on Chinese into crisp, natural English (no translationese).',
+    '- Output ONLY NDJSON: one JSON object per line matching each input id in order: {"id":"b0","text":"..."}',
+    '- Do NOT wrap in markdown code fences or add extra commentary.'
+  ].join('\n');
+
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: `Translate and rewrite these blocks as NDJSON lines:\n${inputJson}` }
+  ];
+}
+
+export interface StreamedBatchBlock {
+  id: string;
+  translation: string;
+}
+
+/**
+ * Incremental parser for streamed NDJSON batch lines (with fallback for JSON arrays / code fences).
+ */
+export class BatchLineStreamParser {
+  private buffer = '';
+  private rawFull = '';
+  private readonly emittedIds = new Set<string>();
+
+  push(delta: string): StreamedBatchBlock[] {
+    this.buffer += delta;
+    this.rawFull += delta;
+
+    const results: StreamedBatchBlock[] = [];
+    const lines = this.buffer.split(/\r?\n/);
+    this.buffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      const parsed = this.tryParseObjectLine(line);
+      if (parsed && !this.emittedIds.has(parsed.id)) {
+        this.emittedIds.add(parsed.id);
+        results.push(parsed);
+      }
+    }
+    return results;
+  }
+
+  flush(): StreamedBatchBlock[] {
+    const results: StreamedBatchBlock[] = [];
+    if (this.buffer.trim()) {
+      const parsed = this.tryParseObjectLine(this.buffer);
+      if (parsed && !this.emittedIds.has(parsed.id)) {
+        this.emittedIds.add(parsed.id);
+        results.push(parsed);
+      }
+      this.buffer = '';
+    }
+
+    // Fallback: if the model output a pretty-printed JSON array rather than NDJSON lines
+    if (this.emittedIds.size === 0 && this.rawFull.includes('[')) {
+      const cleaned = this.rawFull
+        .replace(/^```(?:json|jsonl)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const firstBracket = cleaned.indexOf('[');
+      const lastBracket = cleaned.lastIndexOf(']');
+      if (firstBracket !== -1 && lastBracket > firstBracket) {
+        try {
+          const arr = JSON.parse(cleaned.slice(firstBracket, lastBracket + 1)) as unknown;
+          if (Array.isArray(arr)) {
+            for (const item of arr) {
+              const normalized = this.normalizeObject(item);
+              if (normalized && !this.emittedIds.has(normalized.id)) {
+                this.emittedIds.add(normalized.id);
+                results.push(normalized);
+              }
+            }
+          }
+        } catch {
+          // Ignore malformed fallback
+        }
+      }
+    }
+
+    return results;
+  }
+
+  private tryParseObjectLine(rawLine: string): StreamedBatchBlock | null {
+    let line = rawLine.trim();
+    if (!line || line.startsWith('```') || line === '[' || line === ']') {
+      return null;
+    }
+    if (line.endsWith(',')) {
+      line = line.slice(0, -1).trim();
+    }
+    if (!line.startsWith('{') || !line.endsWith('}')) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      return this.normalizeObject(parsed);
+    } catch {
+      return null;
+    }
+  }
+
+  private normalizeObject(item: unknown): StreamedBatchBlock | null {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const text =
+      typeof obj.text === 'string'
+        ? obj.text.trim()
+        : typeof obj.translation === 'string'
+          ? obj.translation.trim()
+          : '';
+    if (!id || !text) return null;
+    return { id, translation: text };
+  }
 }

@@ -136,6 +136,7 @@ Invoke-RestMethod http://localhost:8787/api/health | ConvertTo-Json -Depth 4
 |---|---|
 | `GET /api/health` | Verifies server config (`numCtx: 8192`), cache stats, and live Ollama/`llama.cpp` models |
 | `POST /api/translate/text` | Instant idiomatic rewrite (`tone`: `natural` \| `formal` \| `technical` \| `faithful`, `polishPass`, SSE `stream: true`) |
+| `POST /api/translate/batch` | Fast viewport-batched SSE endpoint for auto-translated webpages (uses Gemini `streamGenerateContent` + minimal thinking, skips glossary/polish overhead) |
 | `POST /api/translate/document` | Queues a chunked document/DOM job (1,500–2,200 token chunks) with `tone`, `polishPass`, and session continuity |
 | `GET /api/translate/status/:jobId` | Returns progress `%`, completed chunks, current glossary, `partialOutput`, and aligned `translatedBlocks` |
 | `POST /api/translate/cancel/:jobId` | Cancels an active document translation job |
