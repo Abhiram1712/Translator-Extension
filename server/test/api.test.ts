@@ -269,3 +269,59 @@ test('API end-to-end: health, SSE text translation, document continuity + glossa
     await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 3 });
   }
 });
+
+test('SERVER_AUTH_TOKEN protects /api/* endpoints while leaving /, /healthz, and OPTIONS accessible', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwen-auth-test-'));
+  const cache = new TranslationCache(path.join(tmpDir, 'cache.json'), 20);
+  const mockLlm = new MockLLMClient();
+
+  const { app } = await createApp({
+    config: {
+      serverAuthToken: 'top-secret-token'
+    },
+    llmClient: mockLlm,
+    cache
+  });
+
+  try {
+    const rootRes = await app.inject({ method: 'GET', url: '/' });
+    assert.equal(rootRes.statusCode, 200);
+    assert.equal(rootRes.json().authRequired, true);
+
+    const healthzRes = await app.inject({ method: 'GET', url: '/healthz' });
+    assert.equal(healthzRes.statusCode, 200);
+
+    const missingAuthRes = await app.inject({ method: 'GET', url: '/api/health' });
+    assert.equal(missingAuthRes.statusCode, 401);
+
+    const wrongAuthRes = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      headers: { 'X-Server-Token': 'wrong-token' }
+    });
+    assert.equal(wrongAuthRes.statusCode, 401);
+
+    const preflightRes = await app.inject({
+      method: 'OPTIONS',
+      url: '/api/health',
+      headers: {
+        Origin: 'chrome-extension://test',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'x-server-token'
+      }
+    });
+    assert.notEqual(preflightRes.statusCode, 401);
+
+    const validAuthRes = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      headers: { 'X-Server-Token': 'top-secret-token' }
+    });
+    assert.equal(validAuthRes.statusCode, 200);
+    assert.equal(validAuthRes.json().authRequired, true);
+  } finally {
+    await app.close();
+    await cache.flush();
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});

@@ -141,6 +141,7 @@ api.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRespon
         const settings = await loadSettings();
         const health = await checkServerHealth({
           backendUrl: message.backendUrl ?? settings.backendUrl,
+          serverAuthToken: message.serverAuthToken ?? settings.serverAuthToken,
           llmBaseUrlOverride: message.llmBaseUrlOverride ?? settings.llmBaseUrlOverride,
           llmApiKey: message.llmApiKey ?? settings.llmApiKey,
           llmProvider: message.llmProvider ?? settings.llmProvider
@@ -161,9 +162,16 @@ api.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRespon
       try {
         const settings = await loadSettings();
         const base = (message.backendUrl ?? settings.backendUrl).trim().replace(/\/+$/, '');
+        const headers: Record<string, string> = {};
+        if (message.body) {
+          headers['Content-Type'] = 'application/json';
+        }
+        if (settings.serverAuthToken.trim()) {
+          headers['X-Server-Token'] = settings.serverAuthToken.trim();
+        }
         const res = await fetch(`${base}${message.path}`, {
           method: message.method,
-          headers: message.body ? { 'Content-Type': 'application/json' } : undefined,
+          headers: Object.keys(headers).length > 0 ? headers : undefined,
           body: message.body ? JSON.stringify(message.body) : undefined
         });
         const data = await res.json().catch(() => ({}));

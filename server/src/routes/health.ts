@@ -27,6 +27,7 @@ export function registerHealthRoutes(
       service: 'qwen-translator-server',
       llmProvider: deps.config.llmProvider,
       defaultModel: deps.config.defaultModel,
+      authRequired: Boolean(deps.config.serverAuthToken),
       numCtx: deps.config.numCtx,
       chunkRange: {
         min: deps.config.minChunkTokens,
@@ -38,6 +39,24 @@ export function registerHealthRoutes(
     };
   };
 
+  app.get('/', async () => ({
+    status: 'ok',
+    service: 'qwen-translator-server',
+    llmProvider: deps.config.llmProvider,
+    defaultModel: deps.config.defaultModel,
+    authRequired: Boolean(deps.config.serverAuthToken),
+    endpoints: [
+      '/health',
+      '/healthz',
+      '/api/health',
+      '/api/translate/text',
+      '/api/translate/document',
+      '/api/translate/status/:jobId',
+      '/api/translate/cancel/:jobId',
+      '/api/glossary/:jobId'
+    ]
+  }));
+  app.get('/healthz', async () => ({ status: 'ok' }));
   app.get<{ Querystring: HealthQuery }>('/health', handler);
   app.get<{ Querystring: HealthQuery }>('/api/health', handler);
 }

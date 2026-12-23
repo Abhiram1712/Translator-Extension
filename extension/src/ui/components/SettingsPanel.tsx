@@ -90,7 +90,31 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave }
             >
               LAN Example (192.168.x.x)
             </button>
+            <button
+              type="button"
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  backendUrl: 'https://translator-extension.poshamabhiram.workers.dev'
+                })
+              }
+              className="glass-btn-secondary px-2.5 py-1 rounded-md text-[11px] cursor-pointer"
+            >
+              Cloudflare Worker
+            </button>
           </div>
+        </label>
+
+        <label className="flex flex-col gap-1 text-xs">
+          <span className="font-semibold">Optional Server Auth Token (X-Server-Token)</span>
+          <input
+            type="password"
+            value={draft.serverAuthToken}
+            onChange={(e) => setDraft({ ...draft, serverAuthToken: e.target.value })}
+            placeholder="Matches SERVER_AUTH_TOKEN on Cloudflare Worker / server (if set)"
+            autoComplete="off"
+            className="glass-input rounded-xl px-3 py-2 text-xs font-mono"
+          />
         </label>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -195,6 +219,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave }
             <div className="font-semibold flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 className="w-4 h-4" />
               Server Connected · Default: {health.defaultModel}
+              {health.runtime ? ` · ${health.runtime}` : ''}
+              {health.authRequired ? ' · Auth OK' : ''}
             </div>
             <div className="text-muted">
               LLM ({health.llm.provider} @ {health.llm.baseUrl}):{' '}

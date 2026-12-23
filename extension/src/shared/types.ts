@@ -8,6 +8,7 @@ export type GlossaryMap = Record<string, string>;
 
 export interface ExtensionSettings {
   backendUrl: string;
+  serverAuthToken: string;
   llmBaseUrlOverride: string;
   llmApiKey: string;
   llmProvider: LLMProviderSetting;
@@ -23,6 +24,7 @@ export interface ExtensionSettings {
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   backendUrl: 'http://localhost:8787',
+  serverAuthToken: '',
   llmBaseUrlOverride: '',
   llmApiKey: '',
   llmProvider: 'server',
@@ -89,9 +91,11 @@ export interface TranslationJob {
 
 export interface HealthResponse {
   status: string;
+  runtime?: string;
   service: string;
   llmProvider?: LLMProviderType;
   defaultModel: string;
+  authRequired?: boolean;
   numCtx: number;
   chunkRange: {
     min: number;
@@ -137,6 +141,7 @@ export type ExtensionMessage =
   | {
       type: 'HEALTH_CHECK';
       backendUrl?: string;
+      serverAuthToken?: string;
       llmBaseUrlOverride?: string;
       llmApiKey?: string;
       llmProvider?: LLMProviderSetting;

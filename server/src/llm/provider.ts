@@ -1,5 +1,4 @@
-import type { ServerConfig } from '../config.js';
-import type { LLMChatOptions, LLMClient, LLMProviderType } from '../types.js';
+import type { LLMChatOptions, LLMClient, LLMProviderType, ServerConfig } from '../types.js';
 import {
   PermanentLLMError,
   TransientLLMError,

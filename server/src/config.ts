@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import path from 'node:path';
-import type { LLMProviderType } from './types.js';
+import type { LLMProviderType, ServerConfig } from './types.js';
+
+export type { ServerConfig };
 
 function parseIntEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
@@ -16,28 +18,6 @@ function parseFloatEnv(name: string, fallback: number, min: number, max: number)
   const parsed = Number.parseFloat(raw);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(Math.max(parsed, min), max);
-}
-
-export interface ServerConfig {
-  host: string;
-  port: number;
-  llmProvider: LLMProviderType;
-  llmBaseUrl: string;
-  llmApiKey: string;
-  defaultModel: string;
-  /** Strictly capped at 8192 to keep Qwen2.5-7B-Instruct (4-bit) + q8_0 KV cache inside 6 GB VRAM. */
-  numCtx: number;
-  maxPredictTokens: number;
-  temperature: number;
-  defaultChunkTargetTokens: number;
-  minChunkTokens: number;
-  maxChunkTokens: number;
-  llmConcurrency: number;
-  requestTimeoutMs: number;
-  maxRetries: number;
-  cacheFilePath: string;
-  cacheMaxMemoryEntries: number;
-  corsOrigin: string;
 }
 
 export function loadConfig(): ServerConfig {
@@ -65,6 +45,7 @@ export function loadConfig(): ServerConfig {
     maxRetries: parseIntEnv('MAX_RETRIES', 2, 0, 5),
     cacheFilePath: path.resolve(process.cwd(), process.env.CACHE_FILE_PATH ?? './data/translation-cache.json'),
     cacheMaxMemoryEntries: parseIntEnv('CACHE_MAX_MEMORY_ENTRIES', 500, 50, 10000),
-    corsOrigin: process.env.CORS_ORIGIN ?? '*'
+    corsOrigin: process.env.CORS_ORIGIN ?? '*',
+    serverAuthToken: (process.env.SERVER_AUTH_TOKEN ?? '').trim()
   };
 }

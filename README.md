@@ -8,7 +8,11 @@ A production-ready, cross-platform **Chinese-to-English Document & Webpage Trans
 
 ```text
 .
-├── package.json                  # Root monorepo build/typecheck/test scripts
+├── package.json                  # Root monorepo build/typecheck/test + Wrangler Worker scripts
+├── wrangler.jsonc                # Cloudflare Workers + SQLite Durable Objects config (Gemini-API)
+├── scripts/
+│   └── smart-build.mjs           # Validates Worker TS in Cloudflare CI and builds server/extension locally
+├── worker/                       # Cloudflare Worker runtime (/api/*, Edge Cache, TranslatorJobDO)
 ├── server/                       # Node.js + Fastify + TypeScript inference proxy
 │   ├── .env.example
 │   ├── src/
@@ -134,13 +138,51 @@ Invoke-RestMethod http://localhost:8787/api/health | ConvertTo-Json -Depth 4
 ### Server Endpoints
 | Method & Path | Description |
 |---|---|
-| `GET /api/health` | Verifies server config (`numCtx: 8192`), cache stats, and live Ollama/`llama.cpp` models |
+| `GET /`, `GET /healthz`, `GET /health` | Lightweight platform health checks (public even when `SERVER_AUTH_TOKEN` is set) |
+| `GET /api/health` | Verifies server config (`numCtx: 8192`), auth status, and live Gemini/Ollama/`llama.cpp` models |
 | `POST /api/translate/text` | Instant idiomatic rewrite (`tone`: `natural` \| `formal` \| `technical` \| `faithful`, `polishPass`, SSE `stream: true`) |
 | `POST /api/translate/document` | Queues a chunked document/DOM job (1,500–2,200 token chunks) with `tone`, `polishPass`, and session continuity |
 | `GET /api/translate/status/:jobId` | Returns progress `%`, completed chunks, current glossary, `partialOutput`, and aligned `translatedBlocks` |
 | `POST /api/translate/cancel/:jobId` | Cancels an active document translation job |
 | `GET /api/glossary/:jobId` | Retrieves active glossary terms, locked terms, and version |
 | `POST /api/glossary` | Adds, updates, removes, or locks custom term translations (`term`, `translation`, `locked`) |
+
+> **Optional Endpoint Auth:** Set `SERVER_AUTH_TOKEN` on the server or Cloudflare Worker and enter the matching value in Extension **Settings -> Optional Server Auth Token (`X-Server-Token`)** to protect all `/api/*` endpoints.
+
+---
+
+## 2B. Deploy to Cloudflare Workers (`Gemini-API` Branch)
+
+This branch includes a serverless Cloudflare Workers backend ([`worker/src/index.ts`](worker/src/index.ts) + [`wrangler.jsonc`](wrangler.jsonc)) using **SQLite Durable Objects** (`TranslatorJobDO`) for chunked document jobs/glossaries and **Edge Cache** (`caches.default`) for snippet/chunk caching, tailored to Gemini's OpenAI-compatible API (`gemini-3.5-flash-lite`) without auto-translate overhead.
+
+### Option A: Cloudflare Dashboard Git Integration (Workers Builds)
+1. Push `Gemini-API` to GitHub (`git push -u origin Gemini-API`).
+2. In Cloudflare Dashboard -> **Workers & Pages** -> **translator-extension** -> **Settings -> Build**:
+   - **Branch:** `Gemini-API`
+   - **Build command:** `npm run build`
+   - **Deploy command:** `npx wrangler deploy`
+   - **Path:** `/`
+3. Under **Worker -> Settings -> Variables and Secrets**, keep runtime secrets configured:
+   - `LLM_API_KEY`: Your Google AI Studio Gemini API key
+   - `SERVER_AUTH_TOKEN` *(optional)*: Shared secret checked against `X-Server-Token`
+
+### Option B: CLI Deploy via Wrangler
+```powershell
+# Set runtime secrets once
+npx wrangler secret put LLM_API_KEY
+npx wrangler secret put SERVER_AUTH_TOKEN
+
+# Deploy directly from Gemini-API
+npm run deploy:worker
+```
+
+Verify the deployed Worker:
+```powershell
+Invoke-RestMethod https://translator-extension.poshamabhiram.workers.dev/api/health `
+  -Headers @{ "X-Server-Token" = "your_server_auth_token" } | ConvertTo-Json -Depth 4
+```
+
+Then open the extension **Settings** tab, click **Cloudflare Worker**, enter your **Optional Server Auth Token** if configured, click **Save Settings**, and click **Test**.
 
 ---
 
@@ -209,6 +251,6 @@ npm run typecheck
 # Build server and extension
 npm run build
 
-# Run unit & integration tests (server + extension)
+# Run unit & integration tests (server, extension, and Cloudflare Worker)
 npm test
 ```

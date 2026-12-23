@@ -151,6 +151,51 @@ test('checkServerHealth sends X-LLM-API-Key in header rather than URL query stri
   }
 });
 
+test('API client attaches X-Server-Token header when serverAuthToken is set', async () => {
+  const originalFetch = globalThis.fetch;
+  const capturedHeadersList: Array<Record<string, string>> = [];
+
+  globalThis.fetch = (async (_input, init) => {
+    capturedHeadersList.push((init?.headers ?? {}) as Record<string, string>);
+    return new Response(
+      JSON.stringify({
+        status: 'ok',
+        runtime: 'cloudflare-worker',
+        service: 'qwen-translator-server',
+        defaultModel: 'gemini-3.5-flash-lite',
+        authRequired: true,
+        numCtx: 8192,
+        chunkRange: { min: 1500, default: 1850, max: 2200 },
+        llm: { reachable: true, provider: 'openai', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', models: [] },
+        jobId: 'job-auth',
+        totalChunks: 1,
+        estimatedTokens: 50,
+        glossaryVersion: 0
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    await checkServerHealth({
+      backendUrl: 'https://translator-extension.poshamabhiram.workers.dev',
+      serverAuthToken: 'secretkey',
+      llmBaseUrlOverride: '',
+      llmApiKey: '',
+      llmProvider: 'server'
+    });
+    await startDocumentTranslation(
+      { ...DEFAULT_SETTINGS, serverAuthToken: 'secretkey' },
+      { text: '测试文档' }
+    );
+
+    assert.equal(capturedHeadersList[0]['X-Server-Token'], 'secretkey');
+    assert.equal(capturedHeadersList[1]['X-Server-Token'], 'secretkey');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('built Chromium and Firefox MV3 manifests exist and pass structural checks', () => {
   const chromeManifestPath = path.join(extRoot, 'dist', 'manifest.json');
   const firefoxManifestPath = path.join(extRoot, 'dist-firefox', 'manifest.json');

@@ -30,6 +30,17 @@ export async function createApp(overrides?: {
     numCtx: Math.min(overrides?.config?.numCtx ?? baseConfig.numCtx, 8192)
   };
 
+  const constantTimeEqual = (a: string, b: string): boolean => {
+    const maxLen = Math.max(a.length, b.length);
+    let diff = a.length ^ b.length;
+    for (let i = 0; i < maxLen; i++) {
+      const codeA = i < a.length ? a.charCodeAt(i) : 0;
+      const codeB = i < b.length ? b.charCodeAt(i) : 0;
+      diff |= codeA ^ codeB;
+    }
+    return diff === 0;
+  };
+
   const app = Fastify({
     logger: process.env.NODE_ENV !== 'test',
     bodyLimit: 10 * 1024 * 1024 // 10 MB for large Chinese markdown/text documents
@@ -38,13 +49,35 @@ export async function createApp(overrides?: {
   await app.register(cors, {
     origin: config.corsOrigin === '*' ? true : config.corsOrigin.split(',').map((s) => s.trim()),
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-LLM-API-Key'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-LLM-API-Key', 'X-Server-Token'],
     credentials: false
   });
 
   // Support Chromium Private Network Access (PNA) preflights when accessed from HTTPS or mobile browsers
-  app.addHook('onRequest', async (_request, reply) => {
+  app.addHook('onRequest', async (request, reply) => {
     reply.header('Access-Control-Allow-Private-Network', 'true');
+
+    const expectedToken = config.serverAuthToken;
+    const isApiRoute =
+      request.url === '/api' ||
+      request.url.startsWith('/api/') ||
+      request.url.startsWith('/api?');
+
+    if (expectedToken && request.method !== 'OPTIONS' && isApiRoute) {
+      const rawHeader = request.headers['x-server-token'];
+      const providedToken =
+        typeof rawHeader === 'string'
+          ? rawHeader.trim()
+          : Array.isArray(rawHeader)
+            ? (rawHeader[0] ?? '').trim()
+            : '';
+
+      if (!constantTimeEqual(providedToken, expectedToken)) {
+        return reply.code(401).send({
+          error: 'Unauthorized: missing or invalid X-Server-Token header.'
+        });
+      }
+    }
   });
 
   const cache = overrides?.cache ?? new TranslationCache(config.cacheFilePath, config.cacheMaxMemoryEntries);
