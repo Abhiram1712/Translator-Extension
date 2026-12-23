@@ -134,7 +134,8 @@ Invoke-RestMethod http://localhost:8787/api/health | ConvertTo-Json -Depth 4
 ### Server Endpoints
 | Method & Path | Description |
 |---|---|
-| `GET /api/health` | Verifies server config (`numCtx: 8192`), cache stats, and live Ollama/`llama.cpp` models |
+| `GET /` & `GET /healthz` | Fast zero-dependency Render liveness probes (do not hit upstream LLM APIs) |
+| `GET /api/health` | Verifies server config (`numCtx: 8192`), cache stats, and live Ollama/`llama.cpp`/Gemini models |
 | `POST /api/translate/text` | Instant idiomatic rewrite (`tone`: `natural` \| `formal` \| `technical` \| `faithful`, `polishPass`, SSE `stream: true`) |
 | `POST /api/translate/batch` | Fast viewport-batched SSE endpoint for auto-translated webpages (uses Gemini `streamGenerateContent` + minimal thinking, skips glossary/polish overhead) |
 | `POST /api/translate/document` | Queues a chunked document/DOM job (1,500–2,200 token chunks) with `tone`, `polishPass`, and session continuity |
@@ -201,7 +202,40 @@ Find your PC's IP address:
 
 ---
 
-## 5. Development & Testing
+## 5. Deploying Backend to Render.com (`Production` Branch)
+
+You can deploy `/server` to Render.com so both your desktop and mobile extensions work anywhere over HTTPS without running a local PC server:
+
+### Option A: 1-Click Render Blueprint (`render.yaml`)
+1. Push the `Production` branch to GitHub/GitLab.
+2. In Render Dashboard -> **New +** -> **Blueprint**, select your repo (`render.yaml` is at the repo root).
+3. Enter your `LLM_API_KEY` (Google AI Studio API key) when prompted.
+4. Optionally set `SERVER_AUTH_TOKEN` in Render **Environment** variables to require an access token on `/api/*`.
+5. Wait for the deploy health check (`/healthz`) to pass, then copy your Render URL (e.g., `https://qwen-translator-server.onrender.com`).
+
+### Option B: Manual Render Web Service
+- **Root Directory:** `server` (or leave `.` and set Build Command to `npm run render:build`)
+- **Build Command:** `npm ci --include=dev && npm run build`
+- **Start Command:** `npm start`
+- **Health Check Path:** `/healthz`
+- **Environment Variables:**
+  - `NODE_ENV=production`
+  - `LLM_PROVIDER=openai`
+  - `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`
+  - `LLM_MODEL=gemini-3.5-flash-lite`
+  - `LLM_API_KEY=<your AI Studio key>`
+  - `SERVER_AUTH_TOKEN=<optional shared secret>`
+  - `CORS_ORIGIN=*`
+
+### Connect the Extension to Render
+1. Open the extension -> **Settings** tab.
+2. Set **Proxy Server URL** to `https://<your-service>.onrender.com`.
+3. If you configured `SERVER_AUTH_TOKEN` on Render, paste the same token into **Server Access Token**.
+4. Leave **Provider** as **Use Server .env Default** and **LLM Model Override** empty -> click **Test** -> **Save Settings**. *(Note: Render Free Tier instances spin down after 15 minutes of inactivity and take ~30–45s to wake on the first request.)*
+
+---
+
+## 6. Development & Testing
 
 ```powershell
 # Typecheck both modules

@@ -3,7 +3,10 @@
   "version": "1.0.0",
   "type": "module",
   "private": true,
-  "description": "Fastify orchestration proxy for Chinese-to-English translation via Ollama (Qwen2.5-7B-Instruct) or llama.cpp",
+  "description": "Fastify orchestration proxy for Chinese-to-English translation via Gemini API, Ollama, or llama.cpp",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",

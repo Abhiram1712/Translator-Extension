@@ -314,6 +314,64 @@ test('API end-to-end: health, SSE text translation, document continuity + glossa
     assert.equal(batchCachedRes.statusCode, 200);
     assert.equal(mockLlm.calls.length, 0);
     assert.ok(batchCachedRes.body.includes('"cachedCount":2'));
+
+    // 9. Render liveness endpoints (/ and /healthz) respond cleanly without calling LLM
+    mockLlm.calls = [];
+    const rootRes = await app.inject({ method: 'GET', url: '/' });
+    assert.equal(rootRes.statusCode, 200);
+    assert.equal(rootRes.json().status, 'ok');
+
+    const healthzRes = await app.inject({ method: 'GET', url: '/healthz' });
+    assert.equal(healthzRes.statusCode, 200);
+    assert.equal(healthzRes.json().status, 'ok');
+    assert.equal(mockLlm.calls.length, 0);
+  } finally {
+    await app.close();
+    await cache.flush();
+    await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test('SERVER_AUTH_TOKEN protects /api/* routes while keeping /healthz open for Render', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwen-auth-test-'));
+  const cache = new TranslationCache(path.join(tmpDir, 'cache.json'), 50);
+  const mockLlm = new MockLLMClient();
+
+  const { app } = await createApp({
+    config: { serverAuthToken: 'render-secret-123' },
+    llmClient: mockLlm,
+    cache
+  });
+
+  try {
+    const healthz = await app.inject({ method: 'GET', url: '/healthz' });
+    assert.equal(healthz.statusCode, 200);
+
+    const unauth = await app.inject({ method: 'GET', url: '/api/health' });
+    assert.equal(unauth.statusCode, 401);
+
+    const wrong = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      headers: { 'x-server-token': 'wrong' }
+    });
+    assert.equal(wrong.statusCode, 401);
+
+    const validHeader = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      headers: { 'x-server-token': 'render-secret-123' }
+    });
+    assert.equal(validHeader.statusCode, 200);
+    assert.equal(validHeader.json().authRequired, true);
+
+    const validBearer = await app.inject({
+      method: 'POST',
+      url: '/api/translate/text',
+      headers: { authorization: 'Bearer render-secret-123' },
+      payload: { text: '你好', stream: false }
+    });
+    assert.equal(validBearer.statusCode, 200);
   } finally {
     await app.close();
     await cache.flush();

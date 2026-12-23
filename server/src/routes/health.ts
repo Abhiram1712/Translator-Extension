@@ -12,6 +12,29 @@ export function registerHealthRoutes(
   app: FastifyInstance,
   deps: { config: ServerConfig; llm: LLMClient; cache: TranslationCache }
 ): void {
+  app.get('/', async () => ({
+    status: 'ok',
+    service: 'qwen-translator-server',
+    llmProvider: deps.config.llmProvider,
+    defaultModel: deps.config.defaultModel,
+    authRequired: Boolean(deps.config.serverAuthToken),
+    endpoints: [
+      '/healthz',
+      '/api/health',
+      '/api/translate/text',
+      '/api/translate/batch',
+      '/api/translate/document',
+      '/api/glossary/:jobId'
+    ]
+  }));
+
+  // Zero-dependency liveness endpoint for Render healthCheckPath (never hits upstream LLM APIs)
+  app.get('/healthz', async () => ({
+    status: 'ok',
+    service: 'qwen-translator-server',
+    uptimeSec: Math.round(process.uptime())
+  }));
+
   const handler = async (request: FastifyRequest<{ Querystring: HealthQuery }>) => {
     const rawHeaderKey = request.headers['x-llm-api-key'];
     const apiKeyOverride = typeof rawHeaderKey === 'string' ? rawHeaderKey.trim() : undefined;
@@ -27,6 +50,7 @@ export function registerHealthRoutes(
       service: 'qwen-translator-server',
       llmProvider: deps.config.llmProvider,
       defaultModel: deps.config.defaultModel,
+      authRequired: Boolean(deps.config.serverAuthToken),
       numCtx: deps.config.numCtx,
       chunkRange: {
         min: deps.config.minChunkTokens,

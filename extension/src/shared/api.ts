@@ -11,6 +11,18 @@ function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
 
+function buildServerHeaders(
+  settings: { serverAuthToken?: string },
+  extra?: Record<string, string>
+): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  const token = settings.serverAuthToken?.trim();
+  if (token) {
+    headers['X-Server-Token'] = token;
+  }
+  return headers;
+}
+
 function buildLlmOverridePayload(
   settings: Pick<ExtensionSettings, 'model' | 'llmBaseUrlOverride' | 'llmApiKey' | 'llmProvider'>
 ) {
@@ -26,7 +38,7 @@ export async function checkServerHealth(
   settings: Pick<
     ExtensionSettings,
     'backendUrl' | 'llmBaseUrlOverride' | 'llmApiKey' | 'llmProvider'
-  >
+  > & { serverAuthToken?: string }
 ): Promise<HealthResponse> {
   const base = normalizeBaseUrl(settings.backendUrl);
   const params = new URLSearchParams();
@@ -39,7 +51,7 @@ export async function checkServerHealth(
   const qs = params.toString();
   const url = `${base}/api/health${qs ? `?${qs}` : ''}`;
 
-  const headers: Record<string, string> = {};
+  const headers = buildServerHeaders(settings);
   if (settings.llmApiKey.trim()) {
     headers['X-LLM-API-Key'] = settings.llmApiKey.trim();
   }
@@ -81,10 +93,10 @@ export async function streamTranslateText(
   const base = normalizeBaseUrl(settings.backendUrl);
   const res = await fetch(`${base}/api/translate/text`, {
     method: 'POST',
-    headers: {
+    headers: buildServerHeaders(settings, {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream'
-    },
+    }),
     body: JSON.stringify({
       text: params.text,
       tone: params.tone ?? settings.tone,
@@ -183,10 +195,10 @@ export async function streamTranslateBatch(
   const base = normalizeBaseUrl(settings.backendUrl);
   const res = await fetch(`${base}/api/translate/batch`, {
     method: 'POST',
-    headers: {
+    headers: buildServerHeaders(settings, {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream'
-    },
+    }),
     body: JSON.stringify({
       blocks: params.blocks,
       tone: params.tone ?? settings.tone,
@@ -277,7 +289,7 @@ export async function startDocumentTranslation(
   const base = normalizeBaseUrl(settings.backendUrl);
   const res = await fetch(`${base}/api/translate/document`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildServerHeaders(settings, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       ...payload,
       chunkTargetTokens: settings.chunkTargetTokens,
@@ -295,11 +307,13 @@ export async function startDocumentTranslation(
 }
 
 export async function getDocumentStatus(
-  settings: Pick<ExtensionSettings, 'backendUrl'>,
+  settings: Pick<ExtensionSettings, 'backendUrl'> & { serverAuthToken?: string },
   jobId: string
 ): Promise<TranslationJob> {
   const base = normalizeBaseUrl(settings.backendUrl);
-  const res = await fetch(`${base}/api/translate/status/${encodeURIComponent(jobId)}`);
+  const res = await fetch(`${base}/api/translate/status/${encodeURIComponent(jobId)}`, {
+    headers: buildServerHeaders(settings)
+  });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error((err as { error?: string }).error || `HTTP ${res.status}`);
@@ -308,12 +322,13 @@ export async function getDocumentStatus(
 }
 
 export async function cancelDocumentJob(
-  settings: Pick<ExtensionSettings, 'backendUrl'>,
+  settings: Pick<ExtensionSettings, 'backendUrl'> & { serverAuthToken?: string },
   jobId: string
 ): Promise<TranslationJob> {
   const base = normalizeBaseUrl(settings.backendUrl);
   const res = await fetch(`${base}/api/translate/cancel/${encodeURIComponent(jobId)}`, {
-    method: 'POST'
+    method: 'POST',
+    headers: buildServerHeaders(settings)
   });
   if (!res.ok) {
     throw new Error(`Cancel failed (${res.status})`);
@@ -322,11 +337,13 @@ export async function cancelDocumentJob(
 }
 
 export async function getGlossary(
-  settings: Pick<ExtensionSettings, 'backendUrl'>,
+  settings: Pick<ExtensionSettings, 'backendUrl'> & { serverAuthToken?: string },
   jobId: string
 ): Promise<GlossaryResponse> {
   const base = normalizeBaseUrl(settings.backendUrl);
-  const res = await fetch(`${base}/api/glossary/${encodeURIComponent(jobId || 'default')}`);
+  const res = await fetch(`${base}/api/glossary/${encodeURIComponent(jobId || 'default')}`, {
+    headers: buildServerHeaders(settings)
+  });
   if (!res.ok) {
     throw new Error(`Failed to fetch glossary (${res.status})`);
   }
@@ -334,7 +351,7 @@ export async function getGlossary(
 }
 
 export async function updateGlossaryEntry(
-  settings: Pick<ExtensionSettings, 'backendUrl'>,
+  settings: Pick<ExtensionSettings, 'backendUrl'> & { serverAuthToken?: string },
   payload: {
     jobId: string;
     term?: string;
@@ -347,7 +364,7 @@ export async function updateGlossaryEntry(
   const base = normalizeBaseUrl(settings.backendUrl);
   const res = await fetch(`${base}/api/glossary`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildServerHeaders(settings, { 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload)
   });
   if (!res.ok) {

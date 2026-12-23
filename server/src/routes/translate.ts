@@ -56,7 +56,15 @@ export function registerTranslateRoutes(
     });
 
     const ac = new AbortController();
+    const keepAliveTimer = setInterval(() => {
+      if (!reply.raw.writableEnded) {
+        reply.raw.write(': keepalive\n\n');
+      }
+    }, 15000);
+    keepAliveTimer.unref?.();
+
     reply.raw.on('close', () => {
+      clearInterval(keepAliveTimer);
       if (!reply.raw.writableEnded) {
         ac.abort(new DOMException('Client disconnected', 'AbortError'));
       }
@@ -101,6 +109,8 @@ export function registerTranslateRoutes(
         sendSseEvent(reply.raw, 'error', { error: message });
         reply.raw.end();
       }
+    } finally {
+      clearInterval(keepAliveTimer);
     }
   });
 
@@ -127,7 +137,15 @@ export function registerTranslateRoutes(
     });
 
     const ac = new AbortController();
+    const keepAliveTimer = setInterval(() => {
+      if (!reply.raw.writableEnded) {
+        reply.raw.write(': keepalive\n\n');
+      }
+    }, 15000);
+    keepAliveTimer.unref?.();
+
     reply.raw.on('close', () => {
+      clearInterval(keepAliveTimer);
       if (!reply.raw.writableEnded) {
         ac.abort(new DOMException('Client disconnected', 'AbortError'));
       }
@@ -152,6 +170,8 @@ export function registerTranslateRoutes(
         sendSseEvent(reply.raw, 'error', { error: message });
         reply.raw.end();
       }
+    } finally {
+      clearInterval(keepAliveTimer);
     }
   });
 

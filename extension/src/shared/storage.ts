@@ -72,6 +72,7 @@ export async function loadSettings(): Promise<ExtensionSettings> {
       autoTranslatePages,
       siteRules: mergedSiteRules,
       polishPass: Boolean(saved?.polishPass),
+      serverAuthToken: typeof saved?.serverAuthToken === 'string' ? saved.serverAuthToken : '',
       llmApiKey: typeof saved?.llmApiKey === 'string' ? saved.llmApiKey : '',
       llmProvider:
         saved?.llmProvider === 'ollama' || saved?.llmProvider === 'openai'

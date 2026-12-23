@@ -39,6 +39,7 @@ export interface ServerConfig {
   cacheFilePath: string;
   cacheMaxMemoryEntries: number;
   corsOrigin: string;
+  serverAuthToken: string;
 }
 
 export function loadConfig(): ServerConfig {
@@ -72,6 +73,7 @@ export function loadConfig(): ServerConfig {
     maxRetries: parseIntEnv('MAX_RETRIES', 2, 0, 5),
     cacheFilePath: path.resolve(process.cwd(), process.env.CACHE_FILE_PATH ?? './data/translation-cache.json'),
     cacheMaxMemoryEntries: parseIntEnv('CACHE_MAX_MEMORY_ENTRIES', 500, 50, 10000),
-    corsOrigin: process.env.CORS_ORIGIN ?? '*'
+    corsOrigin: process.env.CORS_ORIGIN ?? '*',
+    serverAuthToken: (process.env.SERVER_AUTH_TOKEN ?? '').trim()
   };
 }

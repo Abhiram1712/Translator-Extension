@@ -67,12 +67,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave }
         </div>
 
         <label className="flex flex-col gap-1 text-xs">
-          <span className="font-semibold">Proxy Server URL (PC: localhost, Mobile: LAN / Tailscale IP)</span>
+          <span className="font-semibold">Proxy Server URL (Local, LAN/Tailscale, or Render HTTPS)</span>
           <input
             type="url"
             value={draft.backendUrl}
             onChange={(e) => setDraft({ ...draft, backendUrl: e.target.value })}
-            placeholder="http://localhost:8787"
+            placeholder="https://your-service.onrender.com"
             className="glass-input rounded-xl px-3 py-2.5 text-xs font-mono"
           />
           <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -85,12 +85,31 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave }
             </button>
             <button
               type="button"
+              onClick={() => setDraft({ ...draft, backendUrl: 'https://qwen-translator-server.onrender.com' })}
+              className="glass-btn-secondary px-2.5 py-1 rounded-md text-[11px] cursor-pointer"
+            >
+              Render Cloud Example
+            </button>
+            <button
+              type="button"
               onClick={() => setDraft({ ...draft, backendUrl: 'http://192.168.1.100:8787' })}
               className="glass-btn-secondary px-2.5 py-1 rounded-md text-[11px] cursor-pointer"
             >
               LAN Example (192.168.x.x)
             </button>
           </div>
+        </label>
+
+        <label className="flex flex-col gap-1 text-xs">
+          <span className="font-semibold">Server Access Token (optional, if SERVER_AUTH_TOKEN is set on Render)</span>
+          <input
+            type="password"
+            value={draft.serverAuthToken}
+            onChange={(e) => setDraft({ ...draft, serverAuthToken: e.target.value })}
+            placeholder="Leave empty if server has no SERVER_AUTH_TOKEN"
+            autoComplete="off"
+            className="glass-input rounded-xl px-3 py-2 text-xs font-mono"
+          />
         </label>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

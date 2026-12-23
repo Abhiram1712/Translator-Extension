@@ -145,7 +145,8 @@ test('checkServerHealth sends X-LLM-API-Key in header rather than URL query stri
 
   try {
     const res = await checkServerHealth({
-      backendUrl: 'http://localhost:8787',
+      backendUrl: 'https://qwen-translator-server.onrender.com',
+      serverAuthToken: 'render-token-xyz',
       llmBaseUrlOverride: 'https://generativelanguage.googleapis.com/v1beta/openai',
       llmApiKey: 'AIzaSecretOverride',
       llmProvider: 'openai'
@@ -153,6 +154,7 @@ test('checkServerHealth sends X-LLM-API-Key in header rather than URL query stri
     assert.equal(res.defaultModel, 'gemini-3.5-flash-lite');
     assert.ok(!capturedUrl.includes('AIzaSecretOverride'));
     assert.equal(capturedHeaders['X-LLM-API-Key'], 'AIzaSecretOverride');
+    assert.equal(capturedHeaders['X-Server-Token'], 'render-token-xyz');
   } finally {
     globalThis.fetch = originalFetch;
   }

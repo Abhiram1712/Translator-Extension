@@ -2,10 +2,15 @@
   "name": "qwen-zh-en-translator",
   "version": "1.0.0",
   "private": true,
-  "description": "Cross-platform Chinese-to-English Document & Text Translator (Manifest V3 Extension + Fastify/Ollama Inference Backend)",
+  "description": "Cross-platform Chinese-to-English Document & Text Translator (Manifest V3 Extension + Fastify/Ollama/Gemini Inference Backend)",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev:server": "npm --prefix server run dev",
     "build:server": "npm --prefix server run build",
+    "start": "npm --prefix server start",
+    "render:build": "npm --prefix server install --include=dev && npm --prefix server run build",
     "test:server": "npm --prefix server test",
     "dev:extension": "npm --prefix extension run dev",
     "build:extension": "npm --prefix extension run build",
