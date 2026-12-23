@@ -67,12 +67,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave }
         </div>
 
         <label className="flex flex-col gap-1 text-xs">
-          <span className="font-semibold">Proxy Server URL (Local, LAN/Tailscale, or Render HTTPS)</span>
+          <span className="font-semibold">Proxy Server URL (Local, Cloudflare Worker, or Render HTTPS)</span>
           <input
             type="url"
             value={draft.backendUrl}
             onChange={(e) => setDraft({ ...draft, backendUrl: e.target.value })}
-            placeholder="https://your-service.onrender.com"
+            placeholder="https://translator-extension.<subdomain>.workers.dev"
             className="glass-input rounded-xl px-3 py-2.5 text-xs font-mono"
           />
           <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -82,6 +82,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave }
               className="glass-btn-secondary px-2.5 py-1 rounded-md text-[11px] cursor-pointer"
             >
               PC Default (localhost:8787)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setDraft({ ...draft, backendUrl: 'https://translator-extension.workers.dev' })
+              }
+              className="glass-btn-secondary px-2.5 py-1 rounded-md text-[11px] cursor-pointer"
+            >
+              Cloudflare Worker
             </button>
             <button
               type="button"
@@ -101,7 +110,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave }
         </label>
 
         <label className="flex flex-col gap-1 text-xs">
-          <span className="font-semibold">Server Access Token (optional, if SERVER_AUTH_TOKEN is set on Render)</span>
+          <span className="font-semibold">Server Access Token (optional, if SERVER_AUTH_TOKEN is set on Cloudflare/Render)</span>
           <input
             type="password"
             value={draft.serverAuthToken}

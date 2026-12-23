@@ -1,6 +1,8 @@
 node_modules/
 dist/
 dist-firefox/
+.wrangler/
+.dev.vars
 server/dist/
 server/data/
 extension/dist/

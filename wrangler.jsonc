@@ -1,0 +1,39 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "translator-extension",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-02-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "keep_vars": true,
+  "observability": {
+    "enabled": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TRANSLATOR_JOBS",
+        "class_name": "TranslatorJobDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["TranslatorJobDO"]
+    }
+  ],
+  "vars": {
+    "LLM_PROVIDER": "openai",
+    "LLM_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "LLM_MODEL": "gemini-3.5-flash-lite",
+    "NUM_CTX": "8192",
+    "MAX_PREDICT_TOKENS": "3600",
+    "TEMPERATURE": "0.2",
+    "DEFAULT_CHUNK_TARGET_TOKENS": "1850",
+    "MIN_CHUNK_TOKENS": "1500",
+    "MAX_CHUNK_TOKENS": "2200",
+    "REQUEST_TIMEOUT_MS": "120000",
+    "MAX_RETRIES": "2",
+    "CORS_ORIGIN": "*"
+  }
+}

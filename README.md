@@ -202,7 +202,27 @@ Find your PC's IP address:
 
 ---
 
-## 5. Deploying Backend to Render.com (`Production` Branch)
+## 5. Deploying Backend to Cloudflare Workers (Edge Serverless — Recommended for Zero Cold Starts)
+
+The repository includes [wrangler.jsonc](file:///c:/Projects/Translator%20Extension/wrangler.jsonc) and [worker/src/index.ts](file:///c:/Projects/Translator%20Extension/worker/src/index.ts) (using SQLite-backed Durable Objects on the Workers Free Plan for document jobs and glossaries, plus Edge Cache for repeated paragraphs).
+
+### Cloudflare Workers Builds (Git Integration UI)
+- **Project name:** `translator-extension`
+- **Build command:** `npm run build` *(or leave empty)*
+- **Deploy command:** `npx wrangler deploy`
+- **Preview command:** `npx wrangler preview`
+- **Path (Advanced settings):** `/`
+- **Protect with Cloudflare Access:** `OFF` (unless using Access service tokens; otherwise use `SERVER_AUTH_TOKEN` below)
+- **Environment Variables:**
+  - `LLM_API_KEY` = your Google AI Studio API key (**click Encrypt**)
+  - `SERVER_AUTH_TOKEN` = *(optional)* strong random secret (**click Encrypt**)
+  - *(Optional overrides, already defaulted in `wrangler.jsonc`):* `LLM_PROVIDER=openai`, `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`, `LLM_MODEL=gemini-3.5-flash-lite`
+
+Once deployed, copy your Worker URL (`https://translator-extension.<your-subdomain>.workers.dev`) into extension **Settings -> Proxy Server URL**.
+
+---
+
+## 6. Deploying Backend to Render.com (`Production` Branch)
 
 You can deploy `/server` to Render.com so both your desktop and mobile extensions work anywhere over HTTPS without running a local PC server:
 

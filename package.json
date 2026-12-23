@@ -2,20 +2,26 @@
   "name": "qwen-zh-en-translator",
   "version": "1.0.0",
   "private": true,
-  "description": "Cross-platform Chinese-to-English Document & Text Translator (Manifest V3 Extension + Fastify/Ollama/Gemini Inference Backend)",
+  "description": "Cross-platform Chinese-to-English Document & Text Translator (MV3 Extension + Fastify/Render + Cloudflare Workers)",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "dev:server": "npm --prefix server run dev",
+    "dev:worker": "npx wrangler dev",
     "build:server": "npm --prefix server run build",
+    "build:extension": "npm --prefix extension run build",
+    "build:worker": "node scripts/smart-build.mjs --worker-only",
+    "deploy:worker": "npx wrangler deploy",
     "start": "npm --prefix server start",
     "render:build": "npm --prefix server install --include=dev && npm --prefix server run build",
+    "build": "node scripts/smart-build.mjs",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix extension run typecheck && npm run build:worker",
     "test:server": "npm --prefix server test",
-    "dev:extension": "npm --prefix extension run dev",
-    "build:extension": "npm --prefix extension run build",
-    "build": "npm run build:server && npm run build:extension",
-    "typecheck": "npm --prefix server run typecheck && npm --prefix extension run typecheck",
-    "test": "npm --prefix server test && npm --prefix extension test"
+    "test:worker": "node --import ./server/node_modules/tsx/dist/loader.mjs --test worker/test/*.test.ts",
+    "test": "npm --prefix server test && npm --prefix extension test && npm run test:worker"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250214.0"
   }
 }

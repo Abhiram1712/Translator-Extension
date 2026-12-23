@@ -1,5 +1,29 @@
 export type LLMProviderType = 'ollama' | 'openai';
 
+export interface ServerConfig {
+  host: string;
+  port: number;
+  llmProvider: LLMProviderType;
+  llmBaseUrl: string;
+  llmApiKey: string;
+  defaultModel: string;
+  /** Strictly capped at 8192 to keep Qwen2.5-7B-Instruct (4-bit) + q8_0 KV cache inside 6 GB VRAM. */
+  numCtx: number;
+  maxPredictTokens: number;
+  temperature: number;
+  defaultChunkTargetTokens: number;
+  minChunkTokens: number;
+  maxChunkTokens: number;
+  llmConcurrency: number;
+  rateLimitCooldownMs: number;
+  requestTimeoutMs: number;
+  maxRetries: number;
+  cacheFilePath: string;
+  cacheMaxMemoryEntries: number;
+  corsOrigin: string;
+  serverAuthToken: string;
+}
+
 export type TranslationTone = 'natural' | 'formal' | 'technical' | 'faithful';
 
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
